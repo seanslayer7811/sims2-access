@@ -1,3 +1,5 @@
+> **This is a fork of [gomods1/sims2](https://github.com/gomods1/sims2)**, the Sims 2 Accessibility mod. The original mod and its releases are there.
+> This branch, `personal-v0.4.0`, adds a few personal changes on top of v0.4.0: Delete moves a family out (with Move Family on), buy mode goes categories > subcategories > products with Backspace, and Ctrl+P says the Sim's aspiration points. See [personal/PERSONAL_BUILD.md](personal/PERSONAL_BUILD.md). The `personal-v0.3.0` branch has the older changes on v0.3.0.
 # Sims 2 Accessibility
 
 A screen reader accessibility mod for **The Sims 2 Legacy Collection** (Steam, 2025): every screen,
