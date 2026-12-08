@@ -110,9 +110,15 @@ void AppendSentence(std::string& out, const std::string& piece) {
 std::string CleanForSpeech(const std::string& raw) {
     std::string in = raw;
     static const std::string kSimoleon = "\xc2\xa7";  // U+00A7, drawn as the simoleon sign
+    // "§500" is said "500 simoleons" (it was "simoleons500", the word glued to the amount).
+    auto digit = [&in](size_t i) { return i < in.size() && in[i] >= '0' && in[i] <= '9'; };
     for (size_t at = in.find(kSimoleon); at != std::string::npos; at = in.find(kSimoleon, at)) {
-        std::string word = std::string(" ") + S(Str::Simoleons);
-        in.replace(at, kSimoleon.size(), word);
+        size_t start = at + kSimoleon.size(), end = start;
+        while (digit(end) || ((in[end] == ',' || in[end] == '.') && end > start && digit(end + 1))) end++;
+        std::string amount = in.substr(start, end - start);
+        std::string word = amount.empty() ? std::string(" ") + S(Str::Simoleons) : amount + " " + S(Str::Simoleons);
+        if (!amount.empty() && at > 0 && in[at - 1] != ' ' && in[at - 1] != '(' && in[at - 1] != '-') word = " " + word;
+        in.replace(at, end - at, word);
         at += word.size();
     }
     static const std::string kNbsp = "\xc2\xa0";

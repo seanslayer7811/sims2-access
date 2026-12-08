@@ -26,7 +26,7 @@ void NoteCaretKey(bool word);
 void SayCharacterAtCaret();
 void Activate();             // press the focused item
 void RepeatFocus();          // say the focused item again, with its group
-bool Back();                 // Backspace: up one level (a kind's or room's things back to the
+bool Back(bool repeat = false);                 // Backspace: up one level (a kind's or room's things back to the
                              // kinds or rooms); false when the focus is at a top level
 // PageUp/PageDown in the lot view: the next thing of the kind or room chosen last (Thing), the
 // next kind (Shift) or room (Ctrl), opened in its group with focus on its first thing.
@@ -47,12 +47,22 @@ void FindConfirm(bool walk);
 void FindCancel();
 void FindEnd();              // over, with the matches left as they are (another key took over)
 bool FocusOnThing();         // the focus is on a thing of the lot
+// Delete in the neighborhood view, on a lot while the families panel's Move Family button is on:
+// the click on the house with that tool (the game asks about the family). False otherwise.
+bool DeleteInNeighborhood();
 
 game::Ptr FocusedWidget();
 bool FocusedIsTextField();
 bool FocusedIsSlider();
-void AdjustFocused(int delta);  // Left/Right on a slider
+// The focus is in the lot's things groups (the kinds, the rooms, a kind's or room's things): only
+// the Page keys (plain, Shift, Ctrl) go through those, never the arrows (the player, 2026-11-23).
+bool FocusedIsLotThing();void AdjustFocused(int delta);  // Left/Right on a slider
 // Left / Right in a catalog of the lot view (buy and build mode): turns the page; false elsewhere.
 bool TurnPageKey(int delta);
+
+// Buy mode's panel: a Back button (each category's subcategory frame has its own window id).
+bool IsBuyPanelBack(uint32_t id);
+// Enter while typing a catalog search (nav/catalog_search.h): the results, focus on the first.
+void CatalogSearchConfirm();
 
 }  // namespace nav

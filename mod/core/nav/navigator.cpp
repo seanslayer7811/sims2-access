@@ -24,8 +24,10 @@
 #include "describe.h"
 #include "nhood_view.h"
 #include "build.h"
+#include "catalog_search.h"
 #include "console.h"
 #include "placement.h"
+#include "rewards.h"
 #include "live.h"
 #include "world.h"
 
@@ -53,6 +55,7 @@ struct State {
     Ptr pressed = 0;               // the last pressed widget, for its new state
     Ptr dragFrom = 0;              // the family tree: the Sim picked up to drop on another
     bool hadPie = false;           // the interaction menu was up at the last refresh
+    bool rootIsPie = false;        // g.root is an interaction menu (it is gone once a choice closes it)
     struct {
         Ptr widget = 0;
         int number = 0;
@@ -64,6 +67,10 @@ struct State {
     bool pressedWasOn = false;
     std::string pressedValue;  // the pressed item's value before (a lifetime benefit: "", then "elegido")
     std::vector<std::pair<Ptr, std::string>> textsBefore;  // the screen's texts before the press
+    // The texts a press's feedback read: when the panel it opened settles they are not read again
+    // (the inventory's "empty" text, "Aspiration Rewards. 1,000" were said twice).
+    std::set<std::string> saidTexts;
+    ULONGLONG saidAt = 0;
     // A catalog page was turned: once the thumbnails show it, focus its first (last) product.
     Ptr pageGroup = 0;
     int pageDelta = 0;
@@ -73,11 +80,48 @@ struct State {
     ULONGLONG toolAt = 0;
     std::string toolName, toolBefore;
     bool catalogNamed = false;
+    // A press in buy mode's panel (a category, a subcategory, Back, the sort buttons): once the
+    // panel and the catalog have settled, focus goes to what it brought (FinishBuyPress). Before
+    // this, the catalog appearing after a category's press took the focus, past the subcategories.
+    ULONGLONG buyAt = 0;
+    Ptr buyPressed = 0;
+    bool buyBack = false;                  // the press was the panel's Back
+    std::set<Ptr> buyBefore;               // the panel's buttons before the press
+    std::string buyCatalogBefore;
+    Ptr buyCategory = 0;                   // the category whose subcategories show: Back lands on it
+    std::vector<Ptr> buySubcategories;     // its subcategories, for Backspace from the products
+    Ptr buySubcategory = 0;                // the subcategory last pressed
+    // Backspace back out of a panel (the player, 2026-11-23): a press that brought new panels
+    // (the Sim panel's Rewards, its Aspiration Rewards page, Simology's pages) is remembered with
+    // them; Backspace in one of them goes back to the button that opened it.
+    struct Spot {
+        Ptr widget = 0;
+        int number = 0;
+        std::string label;
+        Ptr groupKey = 0;
+        int index = -1;
+    };
+    Spot lastPress;          // the last button pressed in the main window
+    ULONGLONG lastPressAt = 0;
+    struct Opened {
+        Spot opener;
+        std::set<Ptr> panels;  // the groups that came with the press
+    };
+    std::vector<Opened> opened;  // oldest first
+    Ptr openedMain = 0;          // the main window they belong to
+    // A dialog over the main window: where the focus was, to go back to once it closes.
+    bool mainSaved = false;
+    Spot mainFocus;
+    std::set<Ptr> mainKnown;
+    std::set<Ptr> pieKnown;  // the main window's known groups when an interaction menu opened
+    bool backFromDialog = false;
 };
 
 using util::AppendSentence;
 
 State g;
+
+bool JustSaid(const std::string& text) { return GetTickCount64() - g.saidAt < 3000 && g.saidTexts.count(text) != 0; }
 
 const Item* Focused() {
     if (g.group < 0 || g.group >= (int)g.groups.size()) return nullptr;
@@ -269,7 +313,7 @@ void Announce() {
         std::string texts;
         for (const Group& group : g.groups)
             for (const Item& it : group.items)
-                if (it.role == Role::Text) AppendSentence(texts, it.label);
+                if (it.role == Role::Text && !JustSaid(it.label)) AppendSentence(texts, it.label);
         if (!texts.empty()) buffers::Event(texts);
         for (const Group& group : g.groups) g.announcedGroups.insert(group.key);
         g.announcedGroups.insert(g.root);
@@ -282,7 +326,7 @@ void Announce() {
         if (g.knownGroups.count(group.key)) continue;
         if (group.key < 0x10000) continue;  // the mod's own groups (needs, queue, lots) are no news
         for (const Item& it : group.items)
-            if (it.role == Role::Text && IsTextOnly(group)) buffers::Event(it.label);
+            if (it.role == Role::Text && IsTextOnly(group) && !JustSaid(it.label)) buffers::Event(it.label);
     }
     // Only texts (a loading screen, a message without buttons): they were just read.
     bool anyControl = false;
@@ -290,15 +334,80 @@ void Announce() {
     if (anyControl) AnnounceFocus(true);
 }
 
+// A press that brought new panels (the groups not known before it): Backspace in them goes back to
+// the button (BackToOpener).
+void RememberOpened(const std::set<Ptr>& keys, ULONGLONG now) {
+    Ptr main = game::MainWindow();
+    if (g.openedMain != main) {
+        g.opened.clear();
+        g.openedMain = main;
+    }
+    if (g.root != main) return;
+    // panels gone from the screen: their entries go (a window's address may be another's later)
+    g.opened.erase(std::remove_if(g.opened.begin(), g.opened.end(),
+                                  [&keys](const State::Opened& o) {
+                                      for (Ptr k : o.panels)
+                                          if (keys.count(k)) return false;
+                                      return true;
+                                  }),
+                   g.opened.end());
+    if (!g.lastPress.widget || now - g.lastPressAt > 3000) return;
+    State::Opened o;
+    o.opener = g.lastPress;
+    // Buy and build mode's panels have their own levels (Backspace presses Atrás, CatalogBack): the
+    // mode button that brought them is no place to go back to.
+    std::set<Ptr> modePanels;
+    for (const Group& gr : g.groups)
+        if (gr.proc == "cTSWinProcBuyPanel" || gr.proc == "cTSWinProcCatalog" || gr.proc == "cTSWinProcBuildPanel")
+            modePanels.insert(gr.key);
+    for (Ptr k : keys)
+        if (k >= 0x10000 && !g.knownGroups.count(k) && k != o.opener.groupKey && !modePanels.count(k)) o.panels.insert(k);
+    if (o.panels.empty()) return;
+    g.lastPress = State::Spot();
+    g.opened.push_back(std::move(o));
+    if (g.opened.size() > 24) g.opened.erase(g.opened.begin());
+}
+
 void Refresh(ULONGLONG now) {
     Ptr root = InputRoot();
     if (root != g.root) {
+        Ptr main = game::MainWindow();
+        // A dialog over the main window (the interaction menu keeps its own, beforePie): the focus
+        // under it, to go back to once it closes. The focus went to the screen's first group then
+        // (after hiring the maid, the control panel instead of the phone).
+        bool toPie = game::IsKindOf(root, "cTSWinPieMenu");
+        if (g.root == main && root != main && !toPie) {
+            g.mainSaved = true;
+            g.mainFocus = {g.focusWidget, g.focusNumber, g.focusLabel, g.focusGroupKey, g.index};
+            g.mainKnown = g.knownGroups;
+        }
+        if (g.root == main && toPie) g.pieKnown = g.knownGroups;
+        // An interaction menu's choice that opens a dialog (the phone's): the focus under the menu.
+        if (g.root && g.root != main && g.rootIsPie && root != main && !toPie && !g.mainSaved) {
+            g.mainSaved = true;
+            g.mainFocus = {g.beforePie.widget, g.beforePie.number, g.beforePie.label, g.beforePie.groupKey, g.beforePie.index};
+            g.mainKnown = g.pieKnown;
+        }
+        bool backFromDialog = root == main && g.root && g.root != main && g.mainSaved;
         g.root = root;
+        g.rootIsPie = toPie;
         g.announcePending = true;
         g.changedAt = now;
         g.announcedGroups.clear();
         g.knownGroups.clear();
         buffers::ClearDetails();
+        g.buyAt = 0;  // a dialog came up: it is the news
+        if (backFromDialog) {
+            g.mainSaved = false;
+            g.focusWidget = g.mainFocus.widget;
+            g.focusNumber = g.mainFocus.number;
+            g.focusLabel = g.mainFocus.label;
+            g.focusGroupKey = g.mainFocus.groupKey;
+            g.index = g.mainFocus.index;
+            g.knownGroups = g.mainKnown;  // what the dialog brought is the news, not the whole screen
+            g.announcedGroups = g.mainKnown;
+            g.backFromDialog = true;
+        }
     }
     g.groups = Collect(root);
     std::set<Ptr> keys;
@@ -310,7 +419,9 @@ void Refresh(ULONGLONG now) {
         // the menu opened: where the focus was (a thing of the lot), to come back to
         g.beforePie = {g.focusWidget, g.focusNumber, g.focusLabel, g.focusGroupKey, g.index};
     }
-    if (g.hadPie && !hasPie) {
+    // Only back on the main window: a dialog the menu's choice opened (the phone's) is news, and
+    // its focus comes back through mainSaved when it closes.
+    if (g.hadPie && !hasPie && root == game::MainWindow()) {
         for (Ptr k : keys) {
             g.knownGroups.insert(k);
             g.announcedGroups.insert(k);
@@ -336,7 +447,12 @@ void Refresh(ULONGLONG now) {
     if (!focusKept && !(g.focusGroupKey && StayInGroup())) FocusDefault();
     if (g.announcePending && now - g.changedAt >= kSettleMs) {
         g.announcePending = false;
-        if (!focusKept || appeared * 2 >= (int)keys.size()) {
+        bool backFromDialog = g.backFromDialog;
+        g.backFromDialog = false;
+        RememberOpened(keys, now);
+        if (g.buyAt) {
+            // a press in buy mode's panel: FinishBuyPress says where the focus lands
+        } else if (!focusKept || appeared * 2 >= (int)keys.size()) {
             if (appeared * 2 >= (int)keys.size()) FocusDefault();
             Announce();
         } else {
@@ -348,13 +464,18 @@ void Refresh(ULONGLONG now) {
                 const Group& group = g.groups[gi];
                 if (g.knownGroups.count(group.key) || group.key < 0x10000) continue;
                 for (const Item& it : group.items)
-                    if (it.role == Role::Text) AppendSentence(texts, it.label);
-                if (panel < 0 && !IsTextOnly(group)) panel = gi;
+                    if (it.role == Role::Text && !JustSaid(it.label)) AppendSentence(texts, it.label);
+                // buy mode's catalog comes with a category's subcategories: they take the focus
+                // (FinishBuyPress), the catalog is the level after them
+                bool buyCatalog = group.proc == "cTSWinProcCatalog" && game::CurrentModeClass() == "cTSUIModeBuy";
+                if (panel < 0 && !IsTextOnly(group) && !buyCatalog) panel = gi;
             }
             if (!texts.empty()) buffers::Event(texts);
             if (panel >= 0) {
                 SetFocus(panel, FirstControl(g.groups[panel]));
                 AnnounceFocus(false);
+            } else if (backFromDialog) {
+                AnnounceFocus(true);  // back where the focus was under the dialog
             }
         }
         g.knownGroups = keys;
@@ -362,7 +483,7 @@ void Refresh(ULONGLONG now) {
         g.knownGroups = keys;
         const Item* it = Focused();
         // a catalog page being turned says its own line once the page shows
-        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup) AnnounceFocus(true);
+        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup && !g.buyAt) AnnounceFocus(true);
     }
 }
 
@@ -409,6 +530,89 @@ void FinishToolPress(ULONGLONG now) {
         AnnounceFocus(true);
         return;
     }
+}
+
+// Buy mode's "Atrás" (back from a subcategory to the categories): Backspace presses it, as the
+// Sims 1 mod's. Each category's subcategory frame has its own (EP9 ui.package 0x49060004, the
+// buy panel cTSWinProcBuyPanel): 0xb110 Comfort's, 0xb210 Surfaces', ... 0xb910 Hobbies'; 0xda00
+// the room sort's; 0xb1000 ... 0xb5000 the community sorts'. Only 0xb110 was known before, so
+// Backspace worked in Comfort alone.
+bool IsBuyPanelBack(uint32_t id) {
+    if (id >= 0xb110 && id <= 0xb910 && (id & 0xff) == 0x10) return true;
+    if (id >= 0xb1000 && id <= 0xb5000 && (id & 0xfff) == 0) return true;
+    return id == 0xda00;
+}
+constexpr ULONGLONG kBuyPressGiveUpMs = 3000;  // the panel never settled: say where the focus is
+
+// Before a press in buy mode's panel (group gi): what the panel and the catalog show.
+void BeginBuyPress(int gi, Ptr widget) {
+    g.buyAt = GetTickCount64();
+    g.buyPressed = widget;
+    g.buyBack = IsBuyPanelBack(game::WinId(widget));
+    g.buyBefore.clear();
+    for (const Item& it : g.groups[gi].items) g.buyBefore.insert(it.widget);
+    g.buyCatalogBefore = CatalogContents(g.groups);
+}
+
+// After it: a category (or a sort button) brought new buttons into the panel, its subcategories
+// (or the categories): the focus goes to the first, or after Back to the category that was open.
+// A subcategory changed the catalog: the focus goes to its first product.
+void FinishBuyPress(ULONGLONG now) {
+    if (!g.buyAt || now - g.buyAt < kToolPressMs) return;
+    if (g.announcePending && now - g.buyAt < kBuyPressGiveUpMs) return;
+    g.buyAt = 0;
+    g.groups = Collect(g.root);
+    for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+        const Group& gr = g.groups[gi];
+        if (gr.proc != "cTSWinProcBuyPanel") continue;
+        int land = -1;
+        bool hasBack = false;
+        std::vector<Ptr> added;
+        for (int ii = 0; ii < (int)gr.items.size(); ii++) {
+            const Item& it = gr.items[ii];
+            if (!it.widget || IsReadOnly(it)) continue;
+            if (IsBuyPanelBack(game::WinId(it.widget))) {
+                hasBack = true;
+                continue;
+            }
+            if (g.buyBefore.count(it.widget)) continue;
+            added.push_back(it.widget);
+            if (land < 0 || (g.buyBack && it.widget == g.buyCategory)) land = ii;
+        }
+        if (land < 0) break;
+        if (hasBack && !g.buyBack) {  // into a category: its subcategories
+            g.buyCategory = g.buyPressed;
+            g.buySubcategories = added;
+        } else {                      // back to the categories (or a sort button's)
+            g.buySubcategories.clear();
+        }
+        g.buySubcategory = 0;
+        Log("buy panel: %d new buttons, focus on %s", (int)added.size(), gr.items[land].label.c_str());
+        SetFocus(gi, land);
+        AnnounceFocus(true);
+        return;
+    }
+    // A subcategory goes to its products even when the catalog shows the same ones ("All" right
+    // after its category, which already shows them all).
+    std::string catalog = CatalogContents(g.groups);
+    bool subcategory = std::find(g.buySubcategories.begin(), g.buySubcategories.end(), g.buyPressed) != g.buySubcategories.end();
+    if (!g.buyBack && !catalog.empty() && (catalog != g.buyCatalogBefore || subcategory)) {
+        for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+            const Group& gr = g.groups[gi];
+            if (gr.proc != "cTSWinProcCatalog") continue;
+            int at = -1;
+            for (int i = 0; i < (int)gr.items.size() && at < 0; i++)
+                if (gr.items[i].role == Role::Product) at = i;
+            if (at < 0) break;
+            g.buySubcategory = g.buyPressed;
+            SetFocus(gi, at);
+            AnnounceFocus(true);
+            return;
+        }
+    }
+    // Nothing new to go to: the focus, if the press moved it (its button went away).
+    const Item* it = Focused();
+    if (it && it->widget != g.buyPressed) AnnounceFocus(true);
 }
 
 // Ctrl+F's state (the code further down); where things were, for Escape.
@@ -469,15 +673,24 @@ void Tick() {
         if (InputRoot() == g.root) {
             g.groups = Collect(g.root);
             std::string changed;
+            std::set<std::string> said;
             for (const Group& group : g.groups)
                 for (const Item& t : group.items) {
                     if (t.role != Role::Text || group.key < 0x10000) continue;  // not the mod's own groups
+                    // a value drawn on a button (the clock) changes on its own, not with the press
+                    if (t.widget && game::IsButton(t.widget)) continue;
                     bool same = false;
                     for (const auto& before : g.textsBefore)
                         if (before.first == t.widget && before.second == t.label) same = true;
-                    if (!same) AppendSentence(changed, t.label);
+                    if (same) continue;
+                    AppendSentence(changed, t.label);
+                    said.insert(t.label);
                 }
-            if (!changed.empty()) buffers::Event(changed);
+            if (!changed.empty()) {
+                buffers::Event(changed);
+                g.saidTexts = std::move(said);
+                g.saidAt = GetTickCount64();
+            }
             Relocate();
             const Item* after = Focused();
             if (after && after->widget == w && after->role == Role::Button && after->value != g.pressedValue)
@@ -486,9 +699,13 @@ void Tick() {
     }
     FinishPageTurn(now);
     FinishToolPress(now);
+    FinishBuyPress(now);
     // A dialog or menu came up, or the lot went away: the typing is the game's again.
     if (g_find.active && (InputRoot() != game::MainWindow() || !world::LotViewActive())) g_find.active = false;
+    if (catsearch::Typing() && InputRoot() != game::MainWindow()) catsearch::End();  // the same for the catalog search
     world::Tick();
+    catsearch::Tick();
+    rewards::Tick();
     live::Tick();
     placement::Tick();
     build::Tick();
@@ -606,9 +823,18 @@ void NextGroup(int delta) {
         speech::Say(S(Str::NothingHere));
         return;
     }
-    int next = ((g.group < 0 ? 0 : g.group) + delta + n) % n;
-    SetFocus(next, FirstControl(g.groups[next]));
-    AnnounceFocus(true);
+    // The lot's things (the kinds and the rooms, and a kind's or room's list) are left out of the
+    // ring: the Page keys reach them from anywhere, and Tab went through them on the way to the
+    // game's panels (the player, 2026-11-23). Alt+letter still goes there.
+    int base = g.group < 0 ? (delta > 0 ? -1 : 0) : g.group;  // nothing focused: Tab starts at the first
+    for (int step = 1; step <= n; step++) {
+        int next = ((base + delta * step) % n + n) % n;
+        Ptr key = g.groups[next].key;
+        if ((key == kKindsGroup || key == kRoomsGroup) && step < n) continue;
+        SetFocus(next, FirstControl(g.groups[next]));
+        AnnounceFocus(true);
+        return;
+    }
 }
 
 void Activate() {
@@ -670,6 +896,14 @@ void Activate() {
         world::Interact();
         return;
     }
+    if (it->role == Role::CatalogResult) {
+        catsearch::Buy(it->number);
+        return;
+    }
+    if (it->role == Role::Reward) {
+        rewards::Press(it->widget, it->number - 1, it->label);
+        return;
+    }
     if (it->role == Role::InventoryItem) {
         // The game's own path for a click on the item's cell: reward mode with the inventory's
         // placing tool (buy mode's), then the mod's placing as for a catalog product.
@@ -682,10 +916,17 @@ void Activate() {
         speech::Say(Describe(*it));
         return;
     }
+    // The game's sell panel ("click here or press Delete to sell"): only Delete sells, so Enter
+    // never sells by accident (it is what picks up and puts down).
+    if (world::InSellPanel(it->widget)) {
+        speech::Say(S(Str::SellWithDelete));
+        return;
+    }
     // The family tree: Enter picks a Sim up, Enter on another drops it there (the game then asks
     // how they are related); Enter on the same one again puts it down.
     if (InFamilyTree(it->widget)) {
-        if (!g.dragFrom || !game::Visible(g.dragFrom)) {
+        // (Picked on an earlier screen: that window may be gone, its address reused.)
+        if (!g.dragFrom || !StillListed(g.dragFrom) || !game::Visible(g.dragFrom)) {
             g.dragFrom = it->widget;
             speech::Say(util::Format(S(Str::FamilyTreePicked), it->label.c_str()));
         } else if (g.dragFrom == it->widget) {
@@ -707,19 +948,24 @@ void Activate() {
     g.pressedAt = GetTickCount64();
     g.pressedWasOn = game::ButtonOn(it->widget);
     g.pressedValue = it->value;
+    // A button that may open panels (a Sim panel page, a rewards tab): Backspace in them comes back
+    // here. Buy and build mode's panels have their own levels.
+    const std::string& proc = g.groups[g.group].proc;
+    if (g.root == game::MainWindow() && it->role != Role::Product && proc != "cTSWinProcBuyPanel" &&
+        proc != "cTSWinProcBuildPanel") {
+        g.lastPress = {it->widget, it->number, it->label, g.groups[g.group].key, g.index};
+        g.lastPressAt = GetTickCount64();
+    }
     if (g.groups[g.group].proc == "cTSWinProcBuildPanel" && it->role != Role::Product) {
         g.toolAt = GetTickCount64();
         g.toolName = it->label;
         g.toolBefore = CatalogContents(g.groups);
     }
+    if (g.groups[g.group].proc == "cTSWinProcBuyPanel" && it->role != Role::Product) BeginBuyPress(g.group, it->widget);
     game::Press(it->widget);
     if (it->role == Role::Product && it->buyObject) placement::Begin(it->label);
     else if (it->role == Role::Product) build::Begin(it->label);
 }
-
-// Buy mode's "Atrás" (back from a subcategory to the categories), window id 0xb110 in the buy
-// panel (cTSWinProcBuyPanel; read live 2026-11-10): Backspace presses it, as the Sims 1 mod's.
-constexpr uint32_t kBuyPanelBack = 0xb110;
 
 bool CatalogBack() {
     if (!world::LotViewActive()) return false;
@@ -728,8 +974,26 @@ bool CatalogBack() {
         if (gr.proc != "cTSWinProcBuyPanel") continue;
         for (int ii = 0; ii < (int)gr.items.size(); ii++) {
             Ptr w = gr.items[ii].widget;
-            if (!w || game::WinId(w) != kBuyPanelBack || !game::Visible(w) || !game::Enabled(w)) continue;
+            if (!w || !IsBuyPanelBack(game::WinId(w)) || !game::Visible(w) || !game::Enabled(w)) continue;
+            // From the products: up to the subcategories first (category, subcategory, product
+            // are three levels, NAVIGATION.md), on the one last pressed.
+            if (g.group >= 0 && g.groups[g.group].proc == "cTSWinProcCatalog" && !g.buySubcategories.empty()) {
+                int land = -1;
+                for (int si = 0; si < (int)gr.items.size(); si++) {
+                    Ptr s = gr.items[si].widget;
+                    if (!s || std::find(g.buySubcategories.begin(), g.buySubcategories.end(), s) == g.buySubcategories.end())
+                        continue;
+                    if (s == g.buySubcategory) land = si;
+                    else if (land < 0) land = si;
+                }
+                if (land >= 0) {
+                    SetFocus(gi, land);
+                    AnnounceFocus(true);
+                    return true;
+                }
+            }
             Log("buy panel: back");
+            BeginBuyPress(gi, w);
             game::Press(w);
             // the categories come back in the panel's group (the refresh says where the focus
             // lands when the button goes)
@@ -740,12 +1004,66 @@ bool CatalogBack() {
     return false;
 }
 
-bool Back() {
+// Backspace in a panel a press brought (the Sim panel's Rewards, its Aspiration Rewards page):
+// back to the button that opened it, if it is still on screen. Pressed again from there, to the
+// one that opened that panel, and so on.
+bool BackToOpener() {
+    if (g.root != game::MainWindow() || g.group < 0) return false;
+    Ptr here = g.groups[g.group].key;
+    for (int i = (int)g.opened.size() - 1; i >= 0; i--) {
+        if (!g.opened[i].panels.count(here)) continue;
+        // Kept (Backspace works there again after Tab goes back in); the newer ones are gone.
+        State::Spot to = g.opened[i].opener;
+        g.opened.erase(g.opened.begin() + i + 1, g.opened.end());
+        for (int gi = 0; gi < (int)g.groups.size(); gi++)
+            for (int ii = 0; ii < (int)g.groups[gi].items.size(); ii++) {
+                if (g.groups[gi].items[ii].widget != to.widget || g.groups[gi].items[ii].number != to.number) continue;
+                Log("backspace: back to %s", to.label.c_str());
+                SetFocus(gi, ii);
+                AnnounceFocus(true);
+                return true;
+            }
+        // that button is gone: the one that opened its panel, if any
+        here = to.groupKey;
+    }
+    return false;
+}
+
+bool g_backEscaped = false;  // a held Backspace sent Escape: its repeats leave the screen under alone
+
+// Backspace in a dialog with no level to go back to (an interaction menu, a question, the lifetime
+// benefits): the game's own Escape, which closes it as its Cancel does; the focus then goes back
+// where it was under it. Not in a dialog with a text field (what was typed would go).
+bool LeaveDialog(bool repeat) {
+    if (!g.root || g.root == game::MainWindow()) return false;
+    for (const Group& gr : g.groups)
+        for (const Item& it : gr.items)
+            if (it.role == Role::TextField) return false;
+    // a held Backspace (key repeat) must not close the dialog under it too
+    if (repeat) return true;
+    Log("backspace: Escape to %s", game::ClassName(g.root).c_str());
+    input::PostGameKey(VK_ESCAPE);
+    g_backEscaped = true;
+    return true;
+}
+
+bool Back(bool repeat) {
+    // Once the held key's Escape closed the dialog, its repeats must not go back a level on the
+    // screen under it (Atrás in buy mode, the opener stack).
+    if (repeat && g_backEscaped) return true;
+    g_backEscaped = false;
     Refresh(GetTickCount64());
-    if (g.group < 0) return false;
+    if (g.group < 0) return LeaveDialog(repeat);
     Ptr key = g.groups[g.group].key;
+    if (key == kCatalogSearchGroup) {  // the search results close, back to the buy panel
+        catsearch::Clear();
+        g.groups = Collect(g.root);
+        FocusDefault();
+        AnnounceFocus(true);
+        return true;
+    }
     int was = world::Close(key);
-    if (!was) return CatalogBack();
+    if (!was) return BackToOpener() || CatalogBack() || LeaveDialog(repeat);
     // back to the kinds or rooms, on the one that was open
     g.groups = Collect(g.root);
     for (int gi = 0; gi < (int)g.groups.size(); gi++) {
@@ -801,6 +1119,18 @@ void FindShow() {
 }
 
 }  // namespace
+
+void CatalogSearchConfirm() {
+    if (catsearch::Run() <= 0) return;  // nothing typed or nothing found: it said so, typing goes on
+    g.groups = Collect(g.root);
+    for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+        if (g.groups[gi].key != kCatalogSearchGroup || g.groups[gi].items.empty()) continue;
+        SetFocus(gi, 0);
+        buffers::SetDetails(DetailLines(*Focused(), g.groups[gi], 0));
+        speech::Say(catsearch::CountLine() + ". " + Describe(*Focused()));
+        return;
+    }
+}
 
 bool FindActive() { return g_find.active; }
 
@@ -914,6 +1244,15 @@ bool FocusOnThing() {
     return it && it->role == Role::LotObject;
 }
 
+bool DeleteInNeighborhood() {
+    if (!neighborhood::ViewActive() || game::ModalWindow()) return false;
+    Refresh(GetTickCount64());
+    const Item* it = Focused();
+    if (!it || it->role != Role::Lot) return false;
+    Item lot = *it;  // the lists are collected again while the game's question is up
+    return neighborhood::DeleteOnLot(lot);
+}
+
 // PageUp/PageDown (nav/world.h): the lot's things from anywhere in the lot view. A kind or room
 // is opened in its group and focus goes there, so Tab, the arrows, Enter and Backspace go on from
 // it as usual.
@@ -1020,6 +1359,13 @@ bool FocusedIsSlider() {
     return it && it->role == Role::Slider;
 }
 
+bool FocusedIsLotThing() {
+    Refresh(GetTickCount64());
+    // Any item there: the kinds, the rooms, and a kind's or room's things (Ctrl+F's matches too).
+    if (!Focused() || g.group < 0) return false;
+    Ptr key = g.groups[g.group].key;
+    return key == kKindsGroup || key == kRoomsGroup;
+}
 // The points still to give on Create a Sim's personality page (its "total" bar), -1 if none.
 int PointsLeft(Ptr bar) {
     for (Ptr s : game::Children(game::Parent(bar))) {

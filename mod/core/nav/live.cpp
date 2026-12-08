@@ -12,6 +12,7 @@
 #include "../game/gz.h"
 #include "../game/objects.h"
 #include "../game/rtti.h"
+#include "../game/simantics.h"
 #include "../speech/speech.h"
 #include "../util/log.h"
 #include "../util/settings.h"
@@ -672,11 +673,22 @@ void WatchFunds() {
 }
 
 void Tick() {
-    if (world::LotViewActive()) balloons::Tick();
+    static ULONGLONG s_lotViewGoneAt = 0;  // when the lot view went away (0 while it is up)
+    if (world::LotViewActive()) {
+        balloons::Tick();
+    } else {
+        // Balloons from a lot left behind are not news on the next one (object ids are reused).
+        game::Balloon stale[32];
+        game::TakeBalloons(stale, 32);
+    }
     ULONGLONG now = GetTickCount64();
     if (now - g_lastCheck < 300) return;
     g_lastCheck = now;
     if (!world::LotViewActive()) {
+        // Gone for a while (the neighborhood, a loading screen): the next lot starts with no kind
+        // or room open and no thing focused (ids are reused, Ctrl+Enter walked to another lot's id).
+        if (!s_lotViewGoneAt) s_lotViewGoneAt = now;
+        else if (now - s_lotViewGoneAt > 5000) world::Reset();
         g_lastSpeed = -1;
         g_watchedSim = 0;
         g_visitors.clear();
@@ -688,6 +700,7 @@ void Tick() {
         g_hourSeen.clear();
         return;
     }
+    s_lotViewGoneAt = 0;
     WatchView();
     WatchHour();
     WatchFamily();

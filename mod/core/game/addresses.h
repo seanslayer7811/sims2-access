@@ -426,6 +426,9 @@ constexpr int kDataOutfit = 8, kDataNeighborId = 31, kDataAge = 58, kDataGender 
 // The Lua table names 161 "Aspiration Reward Points Spent (/10)", but it holds the points the
 // rewards panel shows (read live: 1010, the panel's "10.100").
 constexpr int kDataGreetStatus = 34, kDataNpcType = 155, kDataAspirationScore = 160, kDataRewardPoints = 161;
+// The Sim's career: its JobData GUID is person data 0x5a << 16 | 0x59 (STRUCTS.md "Job panel"); 0
+// without a job. A career reward's OBJD names the same GUID (objd::kCareerJob).
+constexpr int kDataCareerLow = 0x59, kDataCareerHigh = 0x5a;
 }  // namespace person
 
 // Each Sim's wants and fears (cTSWantSimulator, cTSGlobals slot 4 = +0x24): slot 21 (0xa048dcb0)

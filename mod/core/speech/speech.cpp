@@ -47,14 +47,15 @@ void LaunchHost() {
 bool Connect() {
     if (g_pipe != INVALID_HANDLE_VALUE) return true;
     std::wstring name = PipeName();
-    for (int attempt = 0; attempt < 2; attempt++) {
+    for (int attempt = 0; attempt < 2 && g_running; attempt++) {
         if (WaitNamedPipeW(name.c_str(), 500)) {
             g_pipe = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
             if (g_pipe != INVALID_HANDLE_VALUE) return true;
         }
         if (GetLastError() == ERROR_FILE_NOT_FOUND || attempt == 0) {
             LaunchHost();
-            for (int i = 0; i < 30 && !WaitNamedPipeW(name.c_str(), 100); i++) Sleep(100);
+            // Stop() waits for this thread before the DLL goes: leave as soon as it asks.
+            for (int i = 0; i < 30 && g_running && !WaitNamedPipeW(name.c_str(), 100); i++) Sleep(100);
         }
     }
     return false;
@@ -87,7 +88,8 @@ DWORD WINAPI Worker(void*) {
                 continue;
             }
             std::lock_guard<std::mutex> lk(g_lock);
-            if (!g_queue.empty()) g_queue.pop_front();
+            // A full queue may have dropped this line meanwhile (Enqueue): pop only the line sent.
+            if (!g_queue.empty() && g_queue.front() == line) g_queue.pop_front();
         }
     }
     if (g_pipe != INVALID_HANDLE_VALUE) CloseHandle(g_pipe);
@@ -118,7 +120,8 @@ void Stop() {
     if (!g_running) return;
     g_running = false;
     SetEvent(g_wake);
-    WaitForSingleObject(g_thread, 3000);
+    // The thread must be out of this DLL before it is unloaded (a hot reload, the mod toggled off).
+    WaitForSingleObject(g_thread, 10000);
     CloseHandle(g_thread);
     CloseHandle(g_wake);
     g_thread = g_wake = nullptr;

@@ -1,5 +1,7 @@
 #include "world.h"
 
+#include <initializer_list>
+
 #include "../game/buy.h"
 #include "../game/hooks.h"
 #include "../game/mouse.h"
@@ -451,8 +453,9 @@ std::string RoomNameAt(float x, float y, int level) {
     return room < 0 ? "" : RoomName(level, room, game::LotObjects());
 }
 
-bool LotViewActive() {
-    // The live panel's proc or the buy/build panels: the lot view is up.
+namespace {
+// A shown window (its own flag and its ancestors') whose proc is one of these classes.
+bool ProcShown(std::initializer_list<const char*> procs) {
     Ptr main = game::MainWindow();
     std::vector<Ptr> stack = {main};
     int visited = 0;
@@ -462,11 +465,25 @@ bool LotViewActive() {
         visited++;
         if (!game::Visible(w)) continue;
         std::string proc = game::ProcClass(w);
-        if (proc == "cTSWinProcLivePanel" || proc == "cTSWinProcBuyPanel" || proc == "cTSWinProcBuildPanel" ||
-            proc == "cTSWinProcSellPanel")  // buy mode while an object of the lot is held
-            return true;
+        for (const char* p : procs)
+            if (proc == p) return true;
         for (Ptr c : game::Children(w)) stack.push_back(c);
     }
+    return false;
+}
+}  // namespace
+
+bool LotViewActive() {
+    // The live panel's proc or the buy/build panels: the lot view is up.
+    return ProcShown({"cTSWinProcLivePanel", "cTSWinProcBuyPanel", "cTSWinProcBuildPanel",
+                      "cTSWinProcSellPanel"});  // buy mode while an object of the lot is held
+}
+
+bool SellPanelShown() { return ProcShown({"cTSWinProcSellPanel"}); }
+
+bool InSellPanel(Ptr w) {
+    for (int depth = 0; w && depth < 30; w = game::Parent(w), depth++)
+        if (game::ProcClass(w) == "cTSWinProcSellPanel") return true;
     return false;
 }
 
@@ -775,10 +792,18 @@ void Interact() {
 
 bool RemoveFocusedPortal() {
     LotObject o;
-    if (g_focusId < 0 || !game::ReadLotObject(g_focusId, &o) || (o.type != 8 && o.type != 9)) return false;
+    if (g_focusId < 0 || !game::ReadLotObject(g_focusId, &o)) return false;
+    bool portal = o.type == 8 || o.type == 9;
     std::string mode = game::CurrentModeClass();
     if (mode != "cTSUIModeBuy" && !(mode == "cTSUIModeBuild" && game::IsKindOf(game::CurrentTool(), "cTSUserToolObject"))) {
+        if (!portal) return false;  // live mode: Delete is the game's, as before
         speech::Say(S(Str::PortalNeedsHand));
+        return true;
+    }
+    // Buy mode, or build mode's hand: any thing of the lot is picked up and the game's own Delete
+    // sells it (refunded), as for doors and windows.
+    if (o.person) {
+        speech::Say(util::Format(S(Str::PlaceCannotPick), DisplayName(o).c_str()));
         return true;
     }
     placement::BeginRemove(o.ptr, o.guid, DisplayName(o), o.x, o.y, o.level);
@@ -844,7 +869,7 @@ void Tick() {
             if (GetTickCount64() - g_walkAskedAt < 5000) return;
         }
         g_walkClickPending = false;
-        game::MouseClick(1280, 640);
+        game::MouseClick(game::SceneCenter().x, game::SceneCenter().y);
         g_walkAskedAt = GetTickCount64();
     } else if (g_walkAskedAt) {
         Ptr modal = game::ModalWindow();

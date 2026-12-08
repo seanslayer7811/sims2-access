@@ -14,6 +14,7 @@
 #include "../nav/navigator.h"
 #include "../nav/nhood_view.h"
 #include "../nav/build.h"
+#include "../nav/catalog_search.h"
 #include "../nav/placement.h"
 #include "../nav/live.h"
 #include "../nav/world.h"
@@ -66,6 +67,7 @@ constexpr LPARAM kSyntheticKey = 1 << 25;
 constexpr LPARAM kGameKey = 1 << 26;  // posted by the mod for the game's own binding (PostGameKey)
 bool g_syntheticDown[256] = {};
 bool g_synthetic = false;
+bool g_repeat = false;  // the key being handled is an auto-repeat (held down)
 bool Held(int vk) {
     return g_synthetic ? g_syntheticDown[vk] : (game::RealGetAsyncKeyState(vk) & 0x8000) != 0;
 }
@@ -95,12 +97,15 @@ void SayKeyHelp() {
     else if (lot && nav::build::Active()) speech::Say(std::string(S(Str::KeysBuild)) + " " + S(Str::KeysCuesHint));
     else if (lot && nav::map::Active()) speech::Say(std::string(S(Str::KeysMap)) + " " + S(Str::KeysMapMore));
     else if (lot && nav::FindActive()) speech::Say(S(Str::FindPrompt));
+    else if (lot && nav::catsearch::Typing()) speech::Say(S(Str::CatSearchPrompt));
     else if (lot) speech::Say(std::string(S(Str::KeysLot)) + " " +
                               (game::CurrentModeClass() == "cTSUIModeBuy" || game::CurrentModeClass() == "cTSUIModeBuild"
                                    ? std::string(S(Str::KeysCatalogPages)) + " " + S(Str::KeysCatalogBack) + " " : std::string()) +
-                              S(Str::KeysFind) + " " + S(Str::KeysPortalDelete) + " " + S(Str::KeysLotMore) + " " + S(Str::KeysLotNarration) + " " + S(Str::KeysLook) + " " + S(Str::KeysMapHint));
+                              (game::CurrentModeClass() == "cTSUIModeBuy" ? std::string(S(Str::KeysCatalogSearch)) + " " : std::string()) +
+                              (game::CurrentModeClass() == "cTSUIModeLive" ? std::string(S(Str::KeysRewards)) + " " : std::string()) +
+                              S(Str::KeysBackOut) + " " + S(Str::KeysFind) + " " + S(Str::KeysPortalDelete) + " " + S(Str::KeysLotMore) + " " + S(Str::KeysLotNarration) + " " + S(Str::KeysLook) + " " + S(Str::KeysMapHint));
     else if (nav::neighborhood::ViewActive()) speech::Say(S(Str::KeysNeighborhood));
-    else speech::Say(S(Str::KeysScreen));
+    else speech::Say(std::string(S(Str::KeysScreen)) + " " + S(Str::KeysBackOut));
     speech::Say(std::string(S(Str::KeysGroupLetter)) + " " + S(Str::KeysShowFocus) + " " + S(Str::KeysShowFocusThings) + " " + S(Str::KeysManual) + " " + S(Str::KeysToggle));
 }
 
@@ -117,8 +122,10 @@ bool FindKey(WPARAM vk, bool ctrl) {
         return true;
     }
     switch (vk) {
-    case VK_UP: case VK_LEFT: case VK_PRIOR: nav::FindMove(-1); return true;
-    case VK_DOWN: case VK_RIGHT: case VK_NEXT: nav::FindMove(+1); return true;
+    // The matches go by the Page keys only, as the lot's things do (the player, 2026-11-23).
+    case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT: speech::Say(S(Str::FindPageKeys)); return true;
+    case VK_PRIOR: nav::FindMove(-1); return true;
+    case VK_NEXT: nav::FindMove(+1); return true;
     case VK_HOME: nav::FindEdge(false); return true;
     case VK_END: nav::FindEdge(true); return true;
     case VK_RETURN: g_swallowChar = '\r'; nav::FindConfirm(false); return true;
@@ -132,8 +139,28 @@ bool FindKey(WPARAM vk, bool ctrl) {
     return true;
 }
 
+// The catalog search (Backslash in buy mode) takes the typing only while its text is typed:
+// letters come through their characters (OnChar) and are echoed, Backspace erases (and says what),
+// Enter shows what matches, Escape cancels. Any other key (the arrows, Tab, Page keys, Home/End,
+// Delete, a function key, a Ctrl combination) ends the typing and does what it always does, so
+// echoing and erasing never outlive the search (the player, 2026-11-23).
+bool CatSearchKey(WPARAM vk, bool ctrl) {
+    if (!ctrl) switch (vk) {
+        case VK_RETURN: g_swallowChar = '\r'; nav::CatalogSearchConfirm(); return true;
+        case VK_ESCAPE: g_swallowChar = 0x1b; nav::catsearch::Cancel(); return true;
+        case VK_BACK: g_swallowChar = '\b'; nav::catsearch::Erase(); return true;
+        case VK_SPACE: return true;  // typed: its character goes to the search
+        }
+    bool typed = !ctrl && ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || (vk >= VK_OEM_1 && vk <= VK_OEM_8) ||
+                           vk == VK_OEM_102 || (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE));
+    if (typed) return true;  // a character: OnChar puts it in the search
+    nav::catsearch::End();
+    return false;
+}
+
 bool Dispatch(WPARAM vk, bool shift, bool ctrl) {
     if (nav::FindActive() && FindKey(vk, ctrl)) return true;
+    if (nav::catsearch::Typing() && CatSearchKey(vk, ctrl)) return true;
     bool typing = nav::TextEntryActive();
     // The caret keys belong to the field only while the mod's focus is on it too (a screen can
     // keep a field focused all along, as Create a Family does with the surname).
@@ -163,12 +190,24 @@ bool Dispatch(WPARAM vk, bool shift, bool ctrl) {
         if (vk == VK_ESCAPE) g_swallowChar = 0x1b;
         return true;
     }
+    // Backslash (whatever key types it on this layout) in buy mode: search the catalog by name.
+    // (Its character also starts it, in OnChar, for a layout where this test misses the key.)
+    if (lot && !ctrl && !shift && (MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_CHAR) & 0x7fff) == '\\') {
+        Log("catalog search key: vk 0x%02x", (unsigned)vk);
+        g_swallowChar = '\\';
+        nav::catsearch::Begin();  // says why when it cannot start (not in buy mode, still placing)
+        return true;
+    }
     if (vk == VK_UP || vk == VK_DOWN || vk == VK_TAB || (!typing && (vk == VK_LEFT || vk == VK_RIGHT)))
         g_typedSinceNav = false;
-    switch (vk) {
+    // The lot's things (a kind's or room's list) go by the Page keys only, not the arrows.
+    if (lot && !ctrl && (vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT) && nav::FocusedIsLotThing()) {
+        speech::Say(S(Str::ThingsPageKeys));
+        return true;
+    }    switch (vk) {
     case VK_BACK:
         // Up a level (the lot's things); a text field's Backspace, and the top level's, are the game's.
-        if (typing || ctrl || shift || !nav::Back()) return false;
+        if (typing || ctrl || shift || !nav::Back(g_repeat)) return false;
         g_swallowChar = '\b';
         return true;
     case VK_UP: if (ctrl) nav::buffers::Deeper(); else nav::Move(-1); return true;
@@ -310,7 +349,8 @@ bool Dispatch(WPARAM vk, bool shift, bool ctrl) {
         else SayKeyHelp();  // the keys of what is in front of the player
         return true;
     case VK_DELETE:
-        if (!lot || nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
+        if (!lot) return !typing && !ctrl && !shift && nav::DeleteInNeighborhood();
+        if (nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
         return nav::world::RemoveFocusedPortal();
     case 'R':
         if (typing || shift || ctrl) return false;
@@ -351,12 +391,16 @@ bool OnKeyDown(WPARAM vk, LPARAM lp) {
         }
         return false;
     }
+    // The last key's character has come by now (or never will: Ctrl+digit makes none, and the
+    // digit was swallowed the next time it was typed).
+    g_swallowChar = 0;
     bool ctrl = Held(VK_CONTROL);
     bool ctrlKey = vk == VK_F1 || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == 'E' || vk == 'F' || vk == 'N' || vk == 'T' || vk == 'L' || (vk >= '1' && vk <= '9') ||
                    vk == VK_PRIOR || vk == VK_NEXT || vk == VK_RETURN || vk == 'M' ||
                    ((vk == 'S' || vk == 'V') && Held(VK_SHIFT));  // the mod's Ctrl combinations
     if (Held(VK_MENU) || (ctrl && !ctrlKey)) return false;
     g_consumed[vk] = true;
+    g_repeat = (lp & (1 << 30)) != 0;  // the key was already down: auto-repeat
     if (Dispatch(vk, Held(VK_SHIFT), ctrl)) return true;
     g_consumed[vk] = false;
     return false;
@@ -383,6 +427,17 @@ bool OnChar(WPARAM ch) {
     g_swallowChar = 0;
     if (!swallow && nav::FindActive()) {
         nav::FindChar(ch);
+        return true;
+    }
+    if (!swallow && nav::catsearch::Typing()) {
+        nav::catsearch::Char(ch);
+        return true;
+    }
+    // Backslash by the character it types, whatever key that is: the key-down test (Dispatch) did
+    // not start the search for the player (2026-11-23).
+    if (!swallow && ch == '\\' && !nav::TextEntryActive() && nav::world::LotViewActive()) {
+        Log("catalog search key: by its character");
+        nav::catsearch::Begin();
         return true;
     }
     if (!swallow && ch >= 32 && ch != 127 && nav::TextEntryActive()) {
@@ -425,6 +480,7 @@ bool OnSysKeyDown(WPARAM vk, LPARAM lp) {
     if (vk < 'A' || vk > 'Z' || Held(VK_CONTROL)) return false;
     if (lot && (nav::placement::Active() || nav::build::Active() || nav::map::Active())) return false;
     nav::FindEnd();
+    nav::catsearch::End();  // a navigation key ends the catalog search's typing too
     g_swallowSysChar = true;
     nav::JumpToGroup((char)(vk - 'A' + 'a'));
     return true;

@@ -30,6 +30,9 @@ struct LotObject {
 
 // Every object of the lot, a multi-tile one once (as its lead part, the "- 0,0" one).
 std::vector<LotObject> LotObjects();
+// LotObjects and PlacedParts are kept 150 ms (one key press read them several times); after a
+// change the mod makes (placing, selling), this reads them again on the next call.
+void ForgetObjects();
 bool ReadLotObject(int id, LotObject* out);
 // The catalog's name of an object definition (in the game's language), empty when none.
 std::string CatalogName(uint32_t guid);

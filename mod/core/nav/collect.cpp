@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "../game/addresses.h"
 #include "../game/buy.h"
@@ -10,8 +11,10 @@
 #include "../game/hooks.h"
 #include "../game/objects.h"
 #include "../game/rtti.h"
+#include "../util/log.h"
 #include "../util/strings.h"
 #include "../util/text.h"
+#include "catalog_search.h"
 #include "live.h"
 #include "nhood_view.h"
 #include "world.h"
@@ -20,6 +23,12 @@ namespace nav {
 // A rewards cell's background button (UI script 0x49064805: 0xa001 the button, 0xa003 the price's
 // overlay).
 constexpr uint32_t kRewardCellButton = 0xa001;
+// The rewards catalogs' page buttons and their points (Sim panel UI script 0x49064800).
+constexpr uint32_t kRewardPrevious = 0x1004, kRewardNext = 0x1005, kRewardPoints = 0xa1;
+// The rewards panel's tabs (the same script): one Aspiration Rewards button per aspiration (ids 1 to
+// 8), Career Rewards (0xa0000000 open, 0xb0000000 closed), Inventory, Shopping Cart; then its tools.
+constexpr uint32_t kTabCareerOpen = 0xa0000000, kTabCareerClosed = 0xb0000000, kTabInventory = 0x14000000,
+                   kTabShoppingCart = 0x1a000000, kToolHand = 0x70000000;
 // A memory cell's backgrounds (UI script 0x4906500a): one is shown, the game's colour for a bad or
 // a good memory.
 constexpr uint32_t kMemoryRed = 0xa, kMemoryGreen = 0xb;
@@ -217,10 +226,41 @@ bool ChosenAmongOthers(Ptr w) {
     return alike >= 4 && on == 1;
 }
 
+void ShownCells(Ptr w, int depth, std::map<int, Ptr>* out) {
+    if (!w || depth > 8) return;
+    for (Ptr c : game::Children(w)) {
+        if (!game::Visible(c)) continue;
+        int index = game::RewardCellIndex(c);
+        if (index < 0) {
+            ShownCells(c, depth + 1, out);
+            continue;
+        }
+        for (Ptr b : game::Children(c))
+            if (game::Visible(b) && game::IsButton(b) && game::WinId(b) == kRewardCellButton) (*out)[index] = b;
+    }
+}
+
+Ptr PageButton(Ptr w, uint32_t id, int depth) {
+    if (!w || depth > 8) return 0;
+    for (Ptr c : game::Children(w)) {
+        if (!game::Visible(c)) continue;
+        if (game::IsButton(c) && game::WinId(c) == id) return game::Enabled(c) ? c : 0;
+        if (game::RewardCellIndex(c) >= 0) continue;
+        if (Ptr f = PageButton(c, id, depth + 1)) return f;
+    }
+    return 0;
+}
+
+// Whether the Sim has unlocked a career reward (its cell's button is enabled), by GUID, as last
+// seen on a page shown: the rewards of the other pages say it once their page has been seen.
+std::map<uint32_t, bool> g_careerUnlocked;
+
 struct Walker {
     Ptr root = 0;
     std::map<Ptr, Group> groups;
     std::vector<Ptr> order;  // group keys in discovery order
+    int inRewardCatalog = 0;  // inside a rewards catalog listed whole: its cells and page buttons are left out
+    std::set<Ptr> ltaColumns;  // the lifetime benefits' columns, each a group (LtaCell)
 
     void Add(Ptr container, Item it) {
         Ptr groupKey = GroupOf(container, root);
@@ -315,10 +355,12 @@ struct Walker {
     bool Reward(Ptr w, const std::vector<Ptr>& kids, Ptr groupKey) {
         std::string proc = game::ProcClass(w);
         if (proc != "cTSWinProcAspirationRewardThumbnail" && proc != "cTSWinProcCareerRewardThumbnail") return false;
+        if (inRewardCatalog) return true;  // listed with the whole catalog (RewardCatalog)
         game::Product p;
         if (!game::ReadRewardProduct(w, &p)) return false;
         Item it;
         it.role = Role::Product;
+        it.buyObject = p.isObject;  // placed as a bought object (it went to build mode's cursor)
         for (Ptr k : kids)
             if (game::Visible(k) && game::IsButton(k) && (!it.widget || game::WinId(k) == kRewardCellButton)) it.widget = k;
         if (!it.widget) return true;
@@ -339,6 +381,86 @@ struct Walker {
         it.detail = util::CleanForSpeech(p.description);
         it.rect = game::ScreenRect(w);
         Add(groupKey, it);
+        return true;
+    }
+
+    // The Sim panel's aspiration or career rewards (a grid that shows two a page): every reward of
+    // every page as one list, in the catalog's order, so the arrows go through them all (the player,
+    // 2026-11-23: Next and Previous after every two). Enter turns to the reward's page and presses its
+    // cell (nav/rewards.cpp). The cells and the page buttons are left out; the points and the
+    // lifetime aspiration benefits are read as before.
+    bool RewardCatalog(Ptr k, int depth) {
+        std::vector<game::Product> rewards;
+        bool aspiration = false;
+        if (!game::ReadRewardCatalog(k, &rewards, &aspiration)) return false;
+        int points = -1, pd = 0, sim = game::SelectedSimId();
+        if (aspiration && sim && game::PersonDatum(sim, game::addr::person::kDataRewardPoints, &pd)) points = pd * 10;
+        std::map<int, Ptr> shown;
+        ShownCells(k, 0, &shown);
+        // what was seen is that Sim's: another Sim's rewards start unknown
+        static int s_careerSim = 0;
+        if (!aspiration && sim != s_careerSim) {
+            g_careerUnlocked.clear();
+            s_careerSim = sim;
+        }
+        for (const auto& s : shown)
+            if (!aspiration && s.first < (int)rewards.size() && rewards[s.first].guid)
+                g_careerUnlocked[rewards[s.first].guid] = game::Enabled(s.second);
+        // Career rewards: only the Sim's current job's (the player, 2026-11-23: the game lists
+        // every career's). Its JobData GUID, as each reward's OBJD names its career.
+        uint32_t job = 0;
+        int listed = 0;
+        if (!aspiration && sim) {
+            int low = 0, high = 0;
+            if (game::PersonDatum(sim, game::addr::person::kDataCareerLow, &low) &&
+                game::PersonDatum(sim, game::addr::person::kDataCareerHigh, &high))
+                job = (uint32_t)(uint16_t)high << 16 | (uint16_t)low;
+        }
+        for (int i = 0; i < (int)rewards.size(); i++) {
+            const game::Product& p = rewards[i];
+            if (p.name.empty() && p.internalName.empty()) continue;
+            if (!aspiration && (!job || p.careerJob != job)) continue;
+            listed++;
+            Item it;
+            it.widget = k;
+            it.role = Role::Reward;
+            it.number = i + 1;
+            it.label = util::CleanForSpeech(p.name.empty() ? p.internalName : p.name);
+            if (aspiration) {
+                it.value = util::Format(S(Str::RewardPrice), util::Grouped(p.price).c_str());
+                if (points >= 0 && p.price > points) it.value += std::string(", ") + S(Str::CannotAfford);
+            } else {
+                // the job's rewards only (its career is said once, first); locked until the Sim
+                // unlocks it (its cell's button)
+                auto seen = g_careerUnlocked.find(p.guid);
+                if (seen != g_careerUnlocked.end() && !seen->second)
+                    it.value += std::string(it.value.empty() ? "" : ", ") + S(Str::RewardLocked);
+            }
+            it.detail = util::CleanForSpeech(p.description);
+            it.buyObject = p.isObject;
+            it.rect = game::ScreenRect(k);
+            Add(k, it);
+        }
+        if (!aspiration) {
+            static uint32_t s_loggedJob = 1;
+            if (job != s_loggedJob) {  // once a job: what it matched, to check the GUIDs against
+                s_loggedJob = job;
+                Log("career rewards: job %08x (%s), %d of %d rewards", job, game::CatalogName(job).c_str(), listed,
+                    (int)rewards.size());
+            }
+            // first in the group: whose rewards these are, or why there are none
+            std::string career = job ? util::CleanForSpeech(game::CatalogName(job)) : "";
+            Item note;
+            note.role = Role::Text;
+            note.rect = game::ScreenRect(k);
+            if (!job) note.label = S(Str::CareerRewardsNoJob);
+            else if (!listed) note.label = util::Format(S(Str::CareerRewardsNone), career.c_str());
+            else if (!career.empty()) note.label = util::Format(S(Str::RewardCareer), career.c_str());
+            if (!note.label.empty()) Add(k, note);
+        }
+        inRewardCatalog++;
+        Walk(k, depth + 1);
+        inRewardCatalog--;
         return true;
     }
 
@@ -436,7 +558,28 @@ struct Walker {
         it.role = Role::Button;
         it.value = owned ? S(Str::LtaOwned) : chosen ? S(Str::LtaChosen) : locked || !game::Enabled(it.widget) ? S(Str::RewardLocked) : "";
         it.rect = game::ScreenRect(it.widget);
-        Add(groupKey, it);
+        it.number = level;
+        // Each column (0xab01 needs, 0xab02 work, 0xab03 primary and 0xab04 secondary aspiration)
+        // is a group of its own, its levels in order: in one group of 24 the columns were read
+        // across, row by row, and Tab had nowhere to go (the player, 2026-11-23).
+        Ptr column = 0;
+        for (Ptr p = game::Parent(k); p && p != dialog && !column; p = game::Parent(p))
+            if (game::WinId(p) >= 0xab01 && game::WinId(p) <= 0xab04) column = p;
+        if (!column) {
+            Add(groupKey, it);
+            return true;
+        }
+        static const Str kTrack[] = {Str::LtaTrackNeeds, Str::LtaTrackWork, Str::LtaTrackPrimary, Str::LtaTrackSecondary};
+        auto found = groups.find(column);
+        if (found == groups.end()) {
+            order.push_back(column);
+            Group g;
+            g.key = column;
+            g.name = S(kTrack[track - 1]);
+            found = groups.emplace(column, g).first;
+        }
+        found->second.items.push_back(std::move(it));
+        ltaColumns.insert(column);
         return true;
     }
 
@@ -664,6 +807,9 @@ struct Walker {
             if (!game::Visible(k)) continue;
             // The needs panel repeats the lot view's own needs group (from the Sim's data).
             if (game::ProcClass(k) == "cTSWinProcPanelMotives") continue;
+            if (inRewardCatalog && game::IsButton(k) && (game::WinId(k) == kRewardPrevious || game::WinId(k) == kRewardNext))
+                continue;
+            if (RewardCatalog(k, depth)) continue;
             if (Inventory(k, w)) continue;
             std::vector<Ptr> motiveKids = game::Children(k);
             if (Motive(k, motiveKids, w)) continue;
@@ -739,9 +885,12 @@ struct Walker {
             // A value drawn on the button (the funds, the clock): "Fondos: 83.947 simoleones".
             if (game::CaptionShown(k) && !caption.empty() && !title.empty() && caption != title)
                 it.label = util::Format(S(Str::LabelValue), it.label.c_str(), caption.c_str());
-            // A value drawn on a disabled button (the clock, the funds) is text to read.
-            if (game::CaptionShown(k) && !game::Enabled(k)) it.role = Role::Text;
             it.role = game::ButtonToggles(k) || ChosenAmongOthers(k) ? Role::Toggle : Role::Button;
+            // A value drawn on a disabled button (the clock, a net worth) is text to read: it was
+            // "Sun 11:53 am, button, unavailable" (the line meant this, but the role was set again
+            // after it). A worded button the game greys out (Accept) stays a button.
+            if (game::CaptionShown(k) && !game::Enabled(k) && caption.find_first_of("0123456789") != std::string::npos)
+                it.role = Role::Text;
             if (it.label.empty()) return;  // icon without a name: logged by the navigator later
             Add(parent, it);
         } else if (game::IsTextEdit(k)) {
@@ -762,9 +911,10 @@ struct Walker {
             // An empty field shows its prompt as its text ("Ponle un nombre"), which the first
             // key replaces: the text first seen is the field's name once typing has replaced it
             // (text typed after a real value extends it instead).
-            static std::map<Ptr, std::string> s_first;
+            // Kept by the field and its parent: a later screen's field can get a freed one's address.
+            static std::map<std::pair<Ptr, Ptr>, std::string> s_first;
             if (it.role == Role::TextField) {
-                auto first = s_first.emplace(k, it.label).first;
+                auto first = s_first.emplace(std::make_pair(k, game::Parent(k)), it.label).first;
                 const std::string& prompt = first->second;
                 if (!prompt.empty() && it.label != prompt && it.label.rfind(prompt, 0) != 0)
                     it.label = util::Format(S(Str::LabelValue), prompt.c_str(),
@@ -861,6 +1011,91 @@ Group PieGroup(Ptr menu) {
     return g;
 }
 
+// Buy mode's panel: its categories, a category's subcategories (with their Back) and the rooms
+// come first, together, read as a page is (left to right, row by row); the tools and the sort
+// buttons after them. Read column by column they were mixed with the tools, so some
+// subcategories came only after Sort by Room (the player, 2026-11-23). They are the buttons of the
+// panel's sort frames (EP9 ui.package 0x49060004): 0xa000 the categories, 0xb100 ... 0xb900 each
+// category's subcategories, 0xc000 the rooms, 0xd000 a room's categories, 0xf000 the community sorts.
+static bool InBuySortFrame(const Item& it) {
+    Ptr parent = it.widget ? game::Parent(it.widget) : 0;
+    uint32_t id = parent ? game::WinId(parent) : 0;
+    return id >= 0xa000 && id <= 0xf000 && (id & 0xff) == 0;
+}
+
+static void BuyPanelOrder(Group& g) {
+    std::vector<Item> sorts, rest;
+    for (Item& it : g.items) (InBuySortFrame(it) ? sorts : rest).push_back(std::move(it));
+    std::stable_sort(sorts.begin(), sorts.end(), [](const Item& a, const Item& b) { return a.rect.top < b.rect.top; });
+    // rows: buttons whose tops are within half a button of the row's first
+    std::vector<Item> ordered;
+    for (size_t i = 0; i < sorts.size();) {
+        LONG top = sorts[i].rect.top, half = std::max<LONG>((sorts[i].rect.bottom - sorts[i].rect.top) / 2, 4);
+        size_t j = i;
+        while (j < sorts.size() && sorts[j].rect.top - top <= half) j++;
+        std::stable_sort(sorts.begin() + i, sorts.begin() + j, [](const Item& a, const Item& b) { return a.rect.left < b.rect.left; });
+        for (size_t k = i; k < j; k++) ordered.push_back(std::move(sorts[k]));
+        i = j;
+    }
+    for (Item& it : rest) ordered.push_back(std::move(it));
+    g.items = std::move(ordered);
+}
+
+std::map<int, Ptr> ShownRewardCells(Ptr catalog) {
+    std::map<int, Ptr> out;
+    ShownCells(catalog, 0, &out);
+    return out;
+}
+
+Ptr RewardPageButton(Ptr catalog, bool next) { return PageButton(catalog, next ? kRewardNext : kRewardPrevious, 0); }
+
+// A rewards catalog listed whole: the points to spend first, then every reward, then the rest
+// (Lifetime Aspiration Benefits): the first control is the first reward.
+static void RewardsOrder(Group& g) {
+    bool any = false;
+    for (const Item& it : g.items) any = any || it.role == Role::Reward;
+    if (!any) return;
+    std::vector<Item> texts, rewards, rest;
+    for (Item& it : g.items) {
+        if (it.role == Role::Reward) {
+            rewards.push_back(std::move(it));
+        } else if (it.role == Role::Text) {
+            if (it.widget && game::WinId(it.widget) == kRewardPoints)
+                it.label = util::Format(S(Str::RewardPointsLeft), it.label.c_str());
+            texts.push_back(std::move(it));
+        } else {
+            rest.push_back(std::move(it));
+        }
+    }
+    std::stable_sort(rewards.begin(), rewards.end(), [](const Item& a, const Item& b) { return a.number < b.number; });
+    g.items.clear();
+    for (auto* part : {&texts, &rewards, &rest})
+        for (Item& it : *part) g.items.push_back(std::move(it));
+}
+
+// The rewards panel's buttons (Sim panel > Rewards): its pages first, Aspiration Rewards, Career
+// Rewards, Inventory, Shopping Cart, then its tools (Hand Tool, Undo, Redo). By position they came
+// as Hand Tool, Inventory, Shopping Cart, Aspiration Rewards, Undo, Redo, Career Rewards.
+static void RewardsTabsOrder(Group& g) {
+    bool inventory = false, hand = false;
+    for (const Item& it : g.items) {
+        uint32_t id = it.widget ? game::WinId(it.widget) : 0;
+        inventory = inventory || id == kTabInventory;
+        hand = hand || id == kToolHand;
+    }
+    if (!inventory || !hand) return;
+    auto rank = [](const Item& it) {
+        uint32_t id = it.widget ? game::WinId(it.widget) : 0;
+        if (it.role == Role::Text) return 5;
+        if (id >= 1 && id <= 8) return 0;
+        if (id == kTabCareerOpen || id == kTabCareerClosed) return 1;
+        if (id == kTabInventory) return 2;
+        if (id == kTabShoppingCart) return 3;
+        return 4;
+    };
+    std::stable_sort(g.items.begin(), g.items.end(), [&rank](const Item& a, const Item& b) { return rank(a) < rank(b); });
+}
+
 std::vector<Group> Collect(Ptr root) {
     std::vector<Group> out;
     if (!root || !game::Visible(root)) return out;
@@ -890,7 +1125,10 @@ std::vector<Group> Collect(Ptr root) {
         // A text the game wrapped over several windows (the next piece starts in lowercase) is one item.
         std::vector<Item> merged;
         for (const Item& it : g.items) {
-            if (!merged.empty() && it.role == Role::Text && merged.back().role == Role::Text && !it.steps &&
+            // (a value drawn on a button, the clock, is no piece of a wrapped text)
+            bool pieces = !merged.empty() && !(it.widget && game::IsButton(it.widget)) &&
+                          !(merged.back().widget && game::IsButton(merged.back().widget));
+            if (pieces && it.role == Role::Text && merged.back().role == Role::Text && !it.steps &&
                 !merged.back().steps && util::StartsLowercase(it.label)) {
                 util::AppendSentence(merged.back().label, it.label);
                 UnionRect(&merged.back().rect, &merged.back().rect, &it.rect);
@@ -960,6 +1198,11 @@ std::vector<Group> Collect(Ptr root) {
                 g.items = sorted;
             }
         }
+        if (g.proc == "cTSWinProcBuyPanel") BuyPanelOrder(g);
+        RewardsOrder(g);
+        RewardsTabsOrder(g);
+        if (walker.ltaColumns.count(key))  // a lifetime benefits column: level 1 to 4
+            std::stable_sort(g.items.begin(), g.items.end(), [](const Item& a, const Item& b) { return a.number < b.number; });
         // Controls that still share a label (four "Tono de piel" swatches, two body shapes) are
         // told apart by their order: "Tono de piel 2".
         std::map<std::string, int> counts, seen;
@@ -973,6 +1216,10 @@ std::vector<Group> Collect(Ptr root) {
         for (const Item& it : g.items) UnionRect(&g.bounds, &g.bounds, &it.rect);
         out.push_back(std::move(g));
     }
+    // The lifetime benefits' columns before the dialog's points and Accept: the focus starts on
+    // the first benefit, Tab goes column by column and ends on Accept and Cancel.
+    if (!walker.ltaColumns.empty())
+        std::stable_partition(out.begin(), out.end(), [&walker](const Group& g) { return walker.ltaColumns.count(g.key) != 0; });
     // The groups stay in the order the game built its windows (walker.order: the window tree),
     // never sorted by where they are drawn (NAVIGATION.md); position only orders the items
     // inside one group (above).
@@ -998,28 +1245,16 @@ std::vector<Group> Collect(Ptr root) {
         if (!queue.items.empty()) out.insert(out.begin(), std::move(queue));
         Group needs = live::NeedsGroup();
         if (!needs.items.empty()) out.insert(out.begin(), std::move(needs));
+        // buy mode's catalog search (Backslash): what it found, first
+        if (catsearch::HasResults()) out.insert(out.begin(), catsearch::ResultsGroup());
     }
     // The neighborhood view: its lots first (the map is 3D, the houses are no windows).
     if (root == game::MainWindow() && neighborhood::ViewActive()) {
         Group lots = neighborhood::LotsGroup();
         if (!lots.items.empty()) out.insert(out.begin(), std::move(lots));
     }
-    // The main screen ends with the mod's help: this screen's keys (Control+F1) and the manual
-    // (Control+Shift+F1). Not on dialogs (their text and buttons are all there is to them) nor on
-    // a screen whose windows are not there yet.
-    if (root == game::MainWindow() && !out.empty()) {
-        Group help;
-        help.key = kModHelpGroup;
-        help.name = S(Str::GroupModHelp);
-        for (int n : {1, 2}) {  // never 0: a virtual item is found again by its number
-            Item it;
-            it.role = Role::ModManual;
-            it.number = n;
-            it.label = S(n == 1 ? Str::KeysButton : Str::ManualButton);
-            help.items.push_back(std::move(it));
-        }
-        out.push_back(std::move(help));
-    }
+    // (The "mod help" group that ended the main screen is left out in this personal build, at the
+    // player's request: Control+F1 and Control+Shift+F1 say the keys and open the manual.)
     return out;
 }
 

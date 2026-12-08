@@ -27,9 +27,10 @@
 namespace nav::placement {
 namespace {
 
-// Where the virtual mouse rests while placing: the middle of the 3D view (client coordinates of
-// the 2560x1600 window), away from the panels. The pick answers with the cursor's spot anyway.
-constexpr int kSceneX = 1280, kSceneY = 640;
+// Where the virtual mouse rests while placing: the middle of the 3D view, away from the panels
+// (game::SceneCenter, from the window's real size). The pick answers with the cursor's spot anyway.
+#define kSceneX (game::SceneCenter().x)
+#define kSceneY (game::SceneCenter().y)
 // The scan looks this far from the lot's corner for its edges, and at these floors (0 = the
 // terrain; a floor with no tile on the lot ends it).
 constexpr int kScanTiles = 80;
@@ -54,6 +55,7 @@ struct State {
     ULONGLONG sentAt = 0;
     bool placing = false;         // Enter was pressed: see whether the object went down
     ULONGLONG placedAt = 0;
+    ULONGLONG emptySince = 0;     // when the hand was first seen empty (0: holding)
     bool jitter = false;
     // The spots where the held object fits (in its current direction), found by a scan.
     std::vector<Spot> spots;
@@ -102,6 +104,7 @@ void Send() {
 
 void Stop() {
     game::SetPickOverride(false);
+    game::ClearObjectPick();  // a pick-up cut short must not leave every later object pick forced
     game::MouseRelease();
     g = State();
 }
@@ -355,9 +358,9 @@ std::string CursorPart(const std::vector<std::pair<int, int>>& tiles, int cx, in
     std::string where;
     if (ewEnd && nsEnd)
         where = util::Format(S(Str::CursorCorner), S(kCompass[ns < 0 ? (ew < 0 ? 7 : 1) : (ew < 0 ? 5 : 3)]));
-    else if (ewEnd && ns != 0)
+    else if (ewEnd)  // also the middle of a long side: that side, not "the middle"
         where = util::Format(S(Str::CursorEdge), S(kCompass[ew < 0 ? 6 : 2]));
-    else if (nsEnd && ew != 0)
+    else if (nsEnd)
         where = util::Format(S(Str::CursorEdge), S(kCompass[ns < 0 ? 0 : 4]));
     else
         where = S(Str::CursorMiddle);
@@ -924,6 +927,7 @@ void Begin(const std::string& productName) {
         g.level = sim.level;
     } else {
         g.x = g.y = 10;
+        g.level = 0;  // no Sim: the ground
     }
     g.sizePending = true;
     cues::Reset();
@@ -954,7 +958,8 @@ void BeginMove(game::Ptr object, uint32_t guid, const std::string& name, float x
     g.pickingUp = true;
     g.pickGuid = guid;
     g.pickAt = GetTickCount64();
-    Log("picking up %s (%p) at %d,%d floor %d", name.c_str(), (void*)object, g.x, g.y, g.level);
+    Log("picking up %s (%p) at %d,%d floor %d, click at %d,%d", name.c_str(), (void*)object, g.x, g.y, g.level,
+        (int)kSceneX, (int)kSceneY);
 }
 
 void BeginRemove(game::Ptr object, uint32_t guid, const std::string& name, float x, float y, int level) {
@@ -964,7 +969,17 @@ void BeginRemove(game::Ptr object, uint32_t guid, const std::string& name, float
 }
 
 bool OnKey(WPARAM vk, bool shift, bool ctrl) {
-    if (!g.active || g.pickingUp || g.removing) return false;
+    if (!g.active) return false;
+    // While the game is still taking it into the hand (or selling it), Enter must not reach the
+    // focused control: the sell panel's button ("click here to sell") may have the focus by then.
+    if (g.pickingUp && vk == VK_ESCAPE) {
+        Log("pick up cancelled");
+        Stop();
+        speech::Say(S(Str::Cancelled));
+        return false;  // the game's Escape puts it back if it is already in the hand
+    }
+    if (g.pickingUp || g.removing || g.selling) return vk == VK_RETURN;
+    if (g.placing && vk == VK_RETURN) return true;  // one Enter puts it down; wait for the game
     int step = shift ? 5 : 1;
     switch (vk) {
     case VK_UP: if (ctrl) return false; MoveBy(0, -step); return true;
@@ -1082,11 +1097,21 @@ void Tick() {
     }
     if (g.pickingUp) {
         if (now - g.pickAt < 400) return;
+        game::HeldObject held;
+        bool read = game::ReadHeldObject(game::CurrentTool(), &held);
+        // In the hand: the tool says it holds an object (the held GUID field is not filled for
+        // every object: a fridge in the hand read 0 there), or the game shows its sell panel,
+        // which it does only while an object of the lot is in the hand.
+        bool sellPanel = world::SellPanelShown();
+        bool holding = (read && held.holding && held.object) || sellPanel;
+        // Some objects take the game longer to pick up (a fridge was in the hand about 0.75 s after
+        // the click): wait for it before saying the game refused.
+        if (!holding && now - g.pickAt < 2500) return;
         game::ClearObjectPick();
         g.pickingUp = false;
-        game::HeldObject held;
-        bool holding = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding && held.guid == g.pickGuid;
-        Log("pick up: tool %p holding guid %08x", (void*)game::CurrentTool(), held.guid);
+        Log("pick up: tool %p holding %d object %p guid %08x (wanted %08x) sell panel %d after %llu ms",
+            (void*)game::CurrentTool(), held.holding ? 1 : 0, (void*)held.object, held.guid, g.pickGuid, sellPanel ? 1 : 0,
+            now - g.pickAt);
         if (!holding) {
             std::string name = g.name;
             bool removing = g.removing;
@@ -1111,7 +1136,9 @@ void Tick() {
         if (now - g.sellAt < 400) return;
         g.selling = false;
         game::HeldObject held;
-        bool still = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding;
+        bool still = (game::ReadHeldObject(game::CurrentTool(), &held) && held.holding) ||
+                     (g.moving || g.removing ? world::SellPanelShown() : false);
+        Log("after Delete: still held %d", still ? 1 : 0);
         if (g.removing) {
             std::string name = g.name;
             Stop();
@@ -1131,7 +1158,19 @@ void Tick() {
         // The game hands over another copy right away: placing goes on until Escape.
         game::HeldObject held;
         bool holding = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding;
+        // A moved object of the lot: still in the hand while the sell panel shows (the game
+        // refused the spot); a catalog product: the game hands over another copy.
+        if (g.moving) holding = holding || world::SellPanelShown();
         Log("after placing: tool %p holding %d", (void*)game::CurrentTool(), holding ? 1 : 0);
+        if (g.moving && holding) {
+            // The game did not put it down there: it is still in the hand, at the same spot.
+            g.placing = false;
+            g.placedId = 0;
+            g.door = false;
+            speech::Say(S(Str::PlaceBlocked));
+            Send();
+            return;
+        }
         std::string line = util::Format(S(Str::PlacePlaced), g.name.c_str());
         if (g.door) {
             std::string blocker;
@@ -1164,6 +1203,19 @@ void Tick() {
         if (!holding) Stop();
         else Send();
         return;
+    }
+    // The hand let go without the mod (F1 to live mode instead of Escape, another tool): placing
+    // is over, or the arrows, Tab and Enter stay placing's with nothing to place.
+    {
+        game::HeldObject held;
+        bool holding = (game::ReadHeldObject(game::CurrentTool(), &held) && held.holding) || world::SellPanelShown();
+        if (holding) g.emptySince = 0;
+        else if (!g.emptySince) g.emptySince = now;
+        else if (now - g.emptySince > 1500) {
+            Log("placing ends: the hand is empty (tool %p)", (void*)game::CurrentTool());
+            Stop();
+            return;
+        }
     }
     if (g.pending && now > g.sentAt) {
         uint32_t n = 0;

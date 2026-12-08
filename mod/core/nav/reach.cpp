@@ -171,7 +171,10 @@ bool Unreachable(int objectId) {
     return answer == 2;
 }
 
-void Forget() { g_cache.at = 0; }
+void Forget() {
+    g_cache.at = 0;
+    game::ForgetObjects();  // the door or object just placed must be in the parts read next
+}
 
 int CheckDoor(int x, int y, int direction, int level, std::string* blocker) {
     Forget();

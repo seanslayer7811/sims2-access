@@ -8,6 +8,8 @@
 #include "addresses.h"
 #include "gz.h"
 #include "hooks.h"
+#include "mouse.h"
+#include "objects.h"
 #include "rtti.h"
 
 namespace game {
@@ -269,6 +271,51 @@ std::vector<std::pair<int, int>> HeldFootprint(Ptr object, int direction, int x,
     return out;
 }
 
+std::vector<CatalogEntry> CatalogObjects() {
+    std::vector<CatalogEntry> out;
+    Ptr g = Rd<Ptr>(Va(addr::globals::kInstance));
+    if (!g) return out;
+    typedef Ptr(__thiscall * GetFn)(Ptr);
+    Ptr folder = 0;
+    if (!Guarded([&] { folder = ((GetFn)Rd<Ptr>(Rd<Ptr>(g) + 4 * addr::catalog::kGlobalsSlotFolder))(g); }) || !folder ||
+        !Rd<uint8_t>(folder + addr::catalog::kFolderLoaded))
+        return out;
+    ULONGLONG t0 = GetTickCount64();
+    std::vector<Ptr> selectors;
+    auto add = [&](Ptr begin, Ptr end) {
+        if (!begin || end < begin || (end - begin) / 4 > 200000) return;
+        size_t at = selectors.size();
+        selectors.resize(at + (end - begin) / 4);
+        if (selectors.size() > at && !Read(begin, selectors.data() + at, (selectors.size() - at) * 4)) selectors.resize(at);
+    };
+    add(Rd<Ptr>(folder + addr::catalog::kFolderSelectors), Rd<Ptr>(folder + addr::catalog::kFolderSelectors + 4));
+    Ptr more = Rd<Ptr>(folder + addr::catalog::kFolderMoreSelectors);
+    if (more) add(Rd<Ptr>(more), Rd<Ptr>(more + 4));
+    std::map<uint32_t, bool> seen;
+    for (Ptr s : selectors) {
+        Ptr d = s ? Rd<Ptr>(s + addr::product::kSelectorObjd) : 0;
+        if (!d) continue;
+        uint16_t flags = Rd<uint16_t>(d + addr::objd::kFunctionFlags) & 0x1ff;  // the nine buy categories
+        uint16_t type = Rd<uint16_t>(d + addr::objd::kType);
+        int price = Rd<int>(d + addr::objd::kPrice);
+        if (!flags || type == 8 || type == 9 || price <= 0) continue;
+        // a multi-tile object's parts carry its categories too: only the master (sub index -1)
+        if (Rd<uint16_t>(d + addr::objd::kMasterId) != 0 && Rd<uint16_t>(d + addr::objd::kSubIndex) != 0xffff) continue;
+        uint32_t guid = Rd<uint32_t>(d + addr::objd::kGuid);
+        if (!guid || seen.count(guid)) continue;
+        seen[guid] = true;
+        CatalogEntry e;
+        e.guid = guid;
+        e.name = CatalogName(guid);
+        if (e.name.empty() || e.name[0] == '*') continue;
+        e.price = price;
+        e.functionFlags = flags;
+        out.push_back(std::move(e));
+    }
+    Log("catalog objects: %u of %u definitions, %llu ms", (unsigned)out.size(), (unsigned)selectors.size(), GetTickCount64() - t0);
+    return out;
+}
+
 bool ReadProductInterface(Ptr iface, Product* out);
 
 bool ReadProduct(Ptr thumbnail, Product* out) {
@@ -293,6 +340,30 @@ bool ReadRewardProduct(Ptr thumbnail, Product* out) {
         return iface && ReadProductInterface(iface, out);
     }
     return false;
+}
+
+bool ReadRewardCatalog(Ptr catalogWindow, std::vector<Product>* out, bool* aspiration) {
+    Ptr catalog = CompleteObject(Rd<Ptr>(catalogWindow + addr::win::kProc));
+    bool asp = IsKindOf(catalog, "cTSWinProcAspirationRewardsCatalog");
+    if (!asp && !IsKindOf(catalog, "cTSWinProcCareerRewardsCatalog")) return false;
+    Ptr begin = Rd<Ptr>(catalog + addr::reward::kCatalogItems), end = Rd<Ptr>(catalog + addr::reward::kCatalogItems + 4);
+    if (!begin || end < begin || (end - begin) / 4 > 1000) return false;
+    if (aspiration) *aspiration = asp;
+    out->clear();
+    for (Ptr at = begin; at < end; at += 4) {
+        Product p;
+        Ptr iface = Rd<Ptr>(at);
+        if (!iface || !ReadProductInterface(iface, &p)) p = Product();
+        out->push_back(std::move(p));
+    }
+    return true;
+}
+
+int RewardCellIndex(Ptr thumbnail) {
+    Ptr proc = CompleteObject(Rd<Ptr>(thumbnail + addr::win::kProc));
+    if (!IsKindOf(proc, "cTSWinProcAspirationRewardThumbnail") && !IsKindOf(proc, "cTSWinProcCareerRewardThumbnail"))
+        return -1;
+    return Rd<int>(proc + addr::reward::kThumbnailIndex, -1);
 }
 
 bool ReadProductInterface(Ptr iface, Product* out) {
@@ -395,7 +466,8 @@ bool DragTool(Ptr tool, float x0, float y0, float x1, float y1, int level, bool 
     bool wasOn = g_override;
     float ox = g_x, oy = g_y;
     int ol = g_level;
-    int pos[2] = {1280, 640};
+    POINT c = SceneCenter();
+    int pos[2] = {c.x, c.y};
     if (ctrl) SetSyntheticModifier(VK_CONTROL, true);
     g_override = true;
     g_level = level;
@@ -518,7 +590,8 @@ int CheckSpot(Ptr tool, float x, float y, int level) {
     // What the tool's message dispatcher (0xa078dc91) does for a mouse move: the pick, then the move.
     typedef char(__thiscall * MessageFn)(Ptr, int, int*);
     typedef char(__thiscall * MoveFn)(Ptr, int*);
-    int pos[2] = {1280, 640};
+    POINT c = SceneCenter();
+    int pos[2] = {c.x, c.y};
     Guarded([&] {
         Ptr vt = Rd<Ptr>(tool);
         auto message = (MessageFn)Rd<Ptr>(vt + addr::tool::kSlotMouseMessage * 4);

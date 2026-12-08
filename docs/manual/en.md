@@ -40,7 +40,7 @@ and some items open a deeper **level**.
 | Up, Down (or Left, Right) | Previous or next item in the group. In the catalogs of buy and build mode, Left and Right turn the page instead. |
 | Home, End | First or last item in the group. |
 | Enter | Press the item. On a level (a kind or a room of the lot's things) open it. |
-| Backspace | Back up a level. |
+| Backspace | Back up a level. In a panel that a button opened (the Sim panel's Rewards, its Aspiration Rewards, Simology's pages), back to that button; press it again to go back further. In a dialog or an interaction menu, close it as Escape does (not in a dialog with a text field); the focus then goes back to where it was before the dialog. |
 | R | Say the item again, with its group. |
 | Alt+letter | The next group whose name starts with that letter. |
 | Control+F1 | The keys of the screen you are on. |
@@ -59,9 +59,6 @@ Controls say what they are after their name, as a screen reader does: "Accept, b
   speaks the explanation.
 - **Disabled controls** say "unavailable" and are not pressed.
 
-The last group of the main screen is **mod help**: its buttons say the keys of that screen (as
-Control+F1 does) and open this manual (as Control+Shift+F1 does).
-
 ## Reading more: the review buffers
 
 Not everything fits in one spoken line. The mod keeps two buffers you can read line by line:
@@ -79,10 +76,15 @@ Not everything fits in one spoken line. The mod keeps two buffers you can read l
 ## The neighborhood
 
 The neighborhood's first group is **lots**: each says its name, its kind, who lives there
-(apartments with their tenants) and its size ("40 by 30 tiles"). Enter on a lot opens the game's lot panel.
+(apartments with their tenants), for a residential lot whether it has a house or
+is an empty lot, and its size ("40 by 30 tiles"). Enter on a lot opens the game's lot panel.
 
 To move a family in, choose the family in the family bin (the families panel), then press Enter
 on a lot: the game asks whether to move them in and what it costs.
+
+In the Move Family view (the families panel's Move Family button pressed), press Delete on a lot
+with a family in the lots list: it is the click on the house with that tool, and the game asks
+about the family as it does for a sighted player. Outside that view Delete does nothing on a lot.
 
 ## Creating a family and Sims
 
@@ -102,14 +104,12 @@ On a lot the screen is a ring of groups like any other. Tab goes through them in
 
 1. **needs** of the selected Sim, each with its level.
 2. **action queue**: what the selected Sim will do; Enter cancels an action.
-3. **things by kind** and **things by room**: the lot's things (see below).
-4. The game's panels: the control panel, the Sim panel (needs, relationships, job, skills,
+3. The game's panels: the control panel, the Sim panel (needs, relationships, job, skills,
    personality, interests...), the family, wants and fears, and any panel you open.
-5. **mod help**.
 
-The Sim panel says the Sim's aspiration ("Aspiration: 24 percent"); the rewards panel (Rewards, then Aspiration rewards) says the aspiration points to spend, and each reward its name, its price in aspiration points and whether the Sim has enough ("can't afford"); its description is in the details buffer.
+The Sim panel says the Sim's aspiration ("Aspiration: 24 percent"). Its Rewards button opens the rewards panel on its pages: Aspiration Rewards, Career Rewards, Inventory and Shopping Cart, then the Hand Tool, Undo and Redo. Aspiration Rewards says the aspiration points to spend, then lists every reward in one group, all pages together (the game shows two at a time): each says its name, its price in aspiration points and whether the Sim has enough ("can't afford"); its description is in the details buffer. Enter on a reward the Sim can pay for turns the game's pages to it and picks it up; you then place it with the same keys as placing in buy mode, and Enter puts it down. If the Sim is short, Enter says the price and the points there are. Backspace goes back from the rewards to the Aspiration Rewards button, and from there to the Sim panel's Rewards button.
 
-Career rewards say their career and whether the Sim has unlocked them ("Surgical Dummy, career: Medicine, locked"). With FreeTime, the aspiration rewards' lifetime aspiration benefits button opens the benefits: each says its name and whether it is owned, chosen or locked, with its description in the details buffer; Enter chooses or unchooses one, and Accept buys what is chosen. The Inventory page lists what the Sim carries ("Mobile phone, 2"); Enter takes it out to place it on the lot, with the same keys as placing in buy mode.
+Career Rewards are one list in the same way, with only the rewards of the Sim's current job: the career is said first ("career: Medicine"), then its rewards, each saying, once the game has shown its page, whether the Sim has unlocked it ("Surgical Dummy, locked"); Enter on a locked one says so. Without a job the list says there are no career rewards. With FreeTime, the aspiration rewards' lifetime aspiration benefits button opens the benefits, one group per column (needs, work, primary and secondary aspiration benefits, levels 1 to 4; Tab goes column by column and ends on the points and Accept): each says its name and whether it is owned, chosen or locked, with its description in the details buffer; Enter chooses or unchooses one, and Accept buys what is chosen. The Inventory page lists what the Sim carries ("Mobile phone, 2"); Enter takes it out to place it on the lot, with the same keys as placing in buy mode.
 
 The Memories page says after each memory's name whether it is a "good memory" or a "bad memory", which the game shows with a green or a red background.
 
@@ -140,9 +140,10 @@ once. Enter on a kind or a room lists its things,
 nearest first, as "Fridge, kitchen, 6 tiles north-east" from the selected Sim. Backspace goes
 back to the kinds or rooms. Room names are the mod's guess from what is in them.
 
-You do not need to Tab there: the Page keys browse the things from anywhere on the lot, in live,
-buy and build mode.
-
+Tab and Shift+Tab skip these two groups: the Page keys browse the things from anywhere on the
+lot, in live, buy and build mode (Alt with a group's first letter still goes to them). Only the
+Page keys go through the things, the kinds and the rooms (plain, with Shift, with Control): the
+arrows never move there, they say so.
 | Key | What it does |
 |---|---|
 | Page Down, Page Up | Next or previous thing of the kind or room chosen last. |
@@ -151,8 +152,8 @@ buy and build mode.
 | Enter | The thing's interactions (in buy mode: pick it up to move it). |
 | Control+Enter | Walk the selected Sim to the thing. |
 | Control+Shift+Enter | Run there. |
-| Control+F | Find a thing: type part of its name ("tel" finds the telephone, accents do not matter). Up and Down go through what matches, Enter acts on it, Control+Enter walks there, Delete removes a door or window, Escape goes back to where you were. |
-| Delete | On a door or window, in buy mode or with build mode's hand: picks it up and sells it, refunded. |
+| Control+F | Find a thing: type part of its name ("tel" finds the telephone, accents do not matter). Page Down and Page Up go through what matches (not the arrows), Enter acts on it, Control+Enter walks there, Delete sells it (buy mode or build mode's hand), Escape goes back to where you were. |
+| Delete | On any thing of the lot, in buy mode or with build mode's hand: picks it up and sells it, refunded. In live mode, on a door or window: says to use build mode's hand. |
 
 Sims with a job on the lot say it: "Ravi Pérez, mail carrier", the waiter, the chef, the gardener, the maid. A pet's food bowl says whether it has food. The taxi and other cars at the curb, the car that picks a Sim up for an outing among them, are among the other things while they wait.
 
@@ -223,7 +224,9 @@ description. Moving past a page's last product (or before its first) turns the p
 | Key | What it does |
 |---|---|
 | Left, Right | The previous or next page of the catalog, from its first product ("last page" at the end); Up and Down go product by product. |
-| Backspace | Back from a subcategory (dining chairs) to the categories. |
+| Enter | On a category (Comfort), its subcategories; on a subcategory (dining chairs), its products. |
+| Backspace | Back a level: from the products to the subcategories, from a subcategory to the categories (on the one that was open). |
+| Backslash | Search the whole catalog by name: type part of a name (each letter is echoed, Backspace erases), Enter lists what matches with price and category, Escape cancels. Enter on a result finds it in the catalog and picks it up to place it; Backspace on the results closes them. |
 
 ### Placing an object
 
