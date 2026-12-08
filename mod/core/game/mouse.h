@@ -9,6 +9,12 @@ namespace game {
 
 void InitMouse(HWND gameWindow);  // after InitHooks (MinHook)
 
+// Where the mod clicks the 3D view: the middle of the window, a little above it, away from the
+// panels (client coordinates; (1280, 640) on a 2560x1600 window). Follows the window's real size:
+// the game is not DPI aware, so with display scaling its client is smaller than the screen (a
+// 3840x2160 screen at 300% gives it 1280x720, where a fixed (1280, 640) is past the right edge).
+POINT SceneCenter();
+
 // Client coordinates of the game window (its full size, e.g. 2560x1600).
 void MouseMove(int x, int y);
 void MouseClick(int x, int y, bool right = false);

@@ -22,7 +22,9 @@ std::string Describe(const Item& it) {
         return it.on ? label + ", " + S(Str::Selected) : label;
     case Role::Slider:
         return label + ", " + S(Str::RoleSlider) + ", " + util::Format(S(Str::ValueOfMax), it.step, it.steps);
-    case Role::InventoryItem: return label + (it.value.empty() ? "" : ", " + it.value);
+    case Role::InventoryItem:
+    case Role::CatalogResult: return label + (it.value.empty() ? "" : ", " + it.value);
+    case Role::Reward:
     case Role::Product: return label + ", " + S(Str::RoleButton) + (it.value.empty() ? "" : ", " + it.value);
     case Role::TextField: return util::Format(S(Str::TextField), label.c_str(), "");
     // A value comes after the role, as a product's does. Only two cells give a button one: a
@@ -72,6 +74,9 @@ std::string GroupName(const Group& g) {
         {"cTSWinProcSeasonProgressionCtrl", Str::GroupSeasons},
         {"cTSWinProcDatingScoreMeter", Str::GroupDate},
         {"cTSWinProcSongTrack", Str::GroupSongs},
+        {"cTSWinProcPanelRewards", Str::GroupRewards},
+        {"cTSWinProcAspirationRewardsCatalog", Str::GroupAspirationRewards},
+        {"cTSWinProcCareerRewardsCatalog", Str::GroupCareerRewards},
     };
     for (const auto& p : kPanels)
         if (g.proc == p.proc) return S(p.name);

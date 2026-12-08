@@ -6,6 +6,8 @@
 #include "../game/gz.h"
 #include "../game/neighborhood.h"
 #include "../game/rtti.h"
+#include "../speech/speech.h"
+#include "../util/log.h"
 #include "../util/strings.h"
 #include "../util/text.h"
 #include "buffers.h"
@@ -70,6 +72,7 @@ Group LotsGroup() {
     g.name = S(Str::GroupLots);
     std::vector<LotEntry> lots = game::Lots();
     std::vector<FamilyEntry> families = game::Families();
+    std::map<int, int> built = game::LotsBuilt(lots);
     struct Row {
         Item item;
         bool home;
@@ -84,6 +87,10 @@ Group LotsGroup() {
         r.item.number = lot.id;
         r.item.family = residents.empty() ? 0 : residents[0].id;
         r.item.label = lot.name + ", " + Status(lot, residents);
+        // Homes only (the player's choice): a house on it, or an empty lot (its saved walls).
+        auto b = built.find(lot.id);
+        if (b != built.end() && IsLotType(lot, LotType::Residential))
+            r.item.label += ", " + std::string(S(b->second ? Str::LotHasHouse : Str::LotEmpty));
         // Its size (in tens of tiles: the Contreras' 4 x 3 lot is 40 by 30 tiles), for a player
         // choosing a lot to buy (a tester heard nothing of it).
         if (lot.width > 0 && lot.depth > 0)
@@ -118,8 +125,22 @@ std::vector<std::string> LotDetails(const Item& it) {
 void OpenLot(const Item& it) {
     // A family chosen in the family bin: the lot is clicked with the game's move-in tool, which
     // asks whether to move the family there (and at what cost). Otherwise the lot's panel opens.
+    // (Unchanged: in the Move Family view too, Enter opens the lot's panel; Delete is the click.)
     if (game::ClickLotWithTool(it.number)) return;
     game::ShowLotInfo(it.number, it.family, 0);
+}
+
+bool DeleteOnLot(const Item& it) {
+    // Only in the families panel's Move Family view: Delete on a lot is the click a sighted
+    // player makes on the house with that tool, and the game asks what it asks about the family.
+    if (!game::EvictToolActive()) return false;
+    if (!it.family) {
+        speech::Say(S(Str::LotNoFamily));
+        return true;
+    }
+    Log("move family view: delete on lot %d (family %d)", it.number, it.family);
+    game::ClickLotWithEvictTool(it.number);
+    return true;
 }
 
 }  // namespace nav::neighborhood

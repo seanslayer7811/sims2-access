@@ -7,6 +7,7 @@
 #include "../game/cheats.h"
 #include "../game/hooks.h"
 #include "../game/lotgrid.h"
+#include "../game/mouse.h"
 #include "../game/objects.h"
 #include "../game/rtti.h"
 #include "../speech/speech.h"
@@ -50,6 +51,17 @@ Kind KindOf(game::Ptr tool) {
     return Kind::None;
 }
 bool IsDragTool(game::Ptr tool) { return KindOf(tool) != Kind::None; }
+
+// Ends the cursor. A drag cut short (Escape, the tool or the view gone) lets go of the synthetic
+// Ctrl and the ground pick it set, which only its last step clears otherwise: Ctrl stayed held
+// for every later click and the picks kept answering the old tile.
+void Clear() {
+    if (g.dragStep) {
+        if (g.dragCtrl) game::SetSyntheticModifier(VK_CONTROL, false);
+        game::SetPickOverride(false);
+    }
+    g = State();
+}
 
 // The funds as a number, from the control panel's text ("49.129 simoleones"); -1 when unknown.
 long long FundsValue(const std::string& text) {
@@ -104,7 +116,9 @@ void SayCorner(bool full = false) {
 void MoveBy(int dx, int dy) {
     int w = 80, h = 80;
     game::LotSize(&w, &h);
-    int x = std::clamp(g.x + dx, 0, w), y = std::clamp(g.y + dy, 0, h);  // corners: one more than tiles
+    // Corners: one more than tiles. Floors and pools cover tiles, the last one w - 1.
+    bool tiles = KindOf(game::CurrentTool()) == Kind::Tiles;
+    int x = std::clamp(g.x + dx, 0, tiles ? w - 1 : w), y = std::clamp(g.y + dy, 0, tiles ? h - 1 : h);
     if (x == g.x && y == g.y) {
         speech::Say(S(Str::MapLotEdge));
         cues::LotEdge();
@@ -116,6 +130,7 @@ void MoveBy(int dx, int dy) {
 }
 
 void Drag(bool remove) {
+    if (g.dragStep) return;  // a drag is under way: a second one would press the button again
     if (!g.marked) {
         speech::Say(S(Str::BuildNoMark));
         return;
@@ -123,7 +138,7 @@ void Drag(bool remove) {
     game::Ptr tool = game::CurrentTool();
     if (!IsDragTool(tool)) {
         Log("build: the current tool is %s", game::ClassName(tool).c_str());
-        g = State();
+        Clear();
         return;
     }
     g.fundsBefore = live::FundsText();
@@ -181,7 +196,7 @@ bool CursorTile(int* x, int* y, int* level) {
 }
 
 void Begin(const std::string& toolName) {
-    g = State();
+    Clear();
     g.active = true;
     g.name = toolName;
     g.begunAt = GetTickCount64();
@@ -193,6 +208,7 @@ void Begin(const std::string& toolName) {
         g.level = sim.level;
     } else {
         g.x = g.y = 10;
+        g.level = 0;  // no Sim (an empty lot): the ground, as the map starts
     }
     Log("build cursor for %s from %d,%d floor %d", toolName.c_str(), g.x, g.y, g.level);
     speech::Say(util::Format(S(Str::BuildBegin), toolName.c_str()));
@@ -238,7 +254,7 @@ bool OnKey(WPARAM vk, bool shift, bool ctrl) {
         SayCorner(true);
         return true;
     case VK_ESCAPE:
-        g = State();
+        Clear();
         speech::Say(S(Str::Cancelled));
         return false;
     default:
@@ -253,14 +269,14 @@ void Tick() {
     }
     if (!g.active) return;
     if (!world::LotViewActive()) {
-        g = State();
+        Clear();
         return;
     }
     // The tool changed (another style, another build tool, buy mode): the cursor is done.
     game::Ptr tool = game::CurrentTool();
     if (GetTickCount64() - g.begunAt > 1000 && !IsDragTool(tool)) {
         Log("build cursor ends: tool %s", game::ClassName(tool).c_str());
-        g = State();
+        Clear();
         return;
     }
     if (g.dragStep) {
@@ -271,7 +287,7 @@ void Tick() {
         game::SetPickOverride(true, (atEnd ? g.x : g.markX) + centre, (atEnd ? g.y : g.markY) + centre, g.level);
         if (g.dragCtrl) game::SetSyntheticModifier(VK_CONTROL, true);
         int message = step == 2 ? 4 : step == 5 ? 5 : 3;
-        game::ToolMessage(tool, step == 1 ? 0 : 1, message, 1280 + step, 640);
+        game::ToolMessage(tool, step == 1 ? 0 : 1, message, game::SceneCenter().x + step, game::SceneCenter().y);
         if (step == 5) {
             if (g.dragCtrl) game::SetSyntheticModifier(VK_CONTROL, false);
             game::SetPickOverride(false);

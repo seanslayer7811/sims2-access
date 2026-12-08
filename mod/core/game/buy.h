@@ -31,9 +31,28 @@ struct Product {
 
 // The product a catalog thumbnail window (proc cTSWinProcCatalogThumbnail) shows.
 bool ReadProduct(Ptr thumbnail, Product* out);
+
+// Every buy mode object the object folder holds (one entry a GUID): definitions with a buy
+// category (OBJD function flags), a price and a catalog name, single-tile objects and multi-tile
+// masters (the parts are left out), doors and windows left out (build mode's). The catalog search
+// (nav/catalog_search.h) looks in it; a few may be ones no catalog of this lot shows.
+struct CatalogEntry {
+    uint32_t guid = 0;
+    std::string name;  // UTF-8, the catalog name in the game's language
+    int price = 0;
+    uint16_t functionFlags = 0;
+};
+std::vector<CatalogEntry> CatalogObjects();
 // The reward an aspiration or career rewards catalog cell (proc cTSWinProc*RewardThumbnail) shows:
 // a product as the buy catalog's (its price is in aspiration points for an aspiration reward).
 bool ReadRewardProduct(Ptr thumbnail, Product* out);
+// Every reward an aspiration or career rewards catalog holds (a window whose proc is
+// cTSWinProcAspirationRewardsCatalog or cTSWinProcCareerRewardsCatalog), every page's, in its
+// order: out[i] is the reward a cell with index i shows (an unreadable one is left empty, so the
+// indexes stay). False when the window is no such catalog. *aspiration: prices in aspiration points.
+bool ReadRewardCatalog(Ptr catalogWindow, std::vector<Product>* out, bool* aspiration = nullptr);
+// The index into its catalog of the reward a cell (proc cTSWinProc*RewardThumbnail) shows; -1 if none.
+int RewardCellIndex(Ptr thumbnail);
 
 // The Sim panel's inventory page (a window with proc cTSWinProcInventoryNew): whose it is (the
 // Sim's object id), and taking item `token` (game::InventoryItem::token) out to place it, as a

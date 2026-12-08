@@ -27,7 +27,21 @@ Ptr ObjectModule() {
 
 }  // namespace
 
+// A GUID's catalog name never changes while the game runs: kept once read (every list, the map's
+// every step and each Sim's line read it for each object; it is four virtual calls and a string).
+std::map<uint32_t, std::string> g_catalogNames;
+
+std::string ReadCatalogName(uint32_t guid);
+
 std::string CatalogName(uint32_t guid) {
+    auto hit = g_catalogNames.find(guid);
+    if (hit != g_catalogNames.end()) return hit->second;
+    std::string name = ReadCatalogName(guid);
+    if (!name.empty()) g_catalogNames[guid] = name;  // not yet loaded: asked again next time
+    return name;
+}
+
+std::string ReadCatalogName(uint32_t guid) {
     Ptr g = Rd<Ptr>(Va(addr::globals::kInstance));
     if (!g) return "";
     typedef Ptr(__thiscall * GetFn)(Ptr);
@@ -94,7 +108,23 @@ bool Fill(Ptr o, int id, LotObject* out) {
         out->roomFlags = Rd<uint16_t>(def + addr::objd::kRoomFlags);
     }
     if (out->guid && !out->person) out->catalogName = CatalogName(out->guid);
-    if (out->x >= 0) out->room = RoomAt(out->x, out->y, out->level);
+    // What stands on something (a toothbrush on the sink's counter, a plate on a table, a computer
+    // on its desk) takes the floor and room of what it stands on: a slotted object's own floor can
+    // read the terrain's, under the house, where the room is "outside" (the player: the outside
+    // list held bathroom things, 2026-11-23). The room is asked at the tile's centre, as every
+    // other room lookup of the mod does.
+    int16_t container = Rd<int16_t>(o + addr::object::kContainer);
+    if (container > 0 && container != id && !out->person) {
+        Ptr om = ObjectModule();
+        Ptr b = om ? Rd<Ptr>(om + addr::objmodule::kById) : 0, e = om ? Rd<Ptr>(om + addr::objmodule::kById + 4) : 0;
+        Ptr c = b && container <= (int)((e - b) / 4) ? Rd<Ptr>(b + (container - 1) * 4) : 0;
+        if (c && IsKindOf(c, "cTSObject")) {
+            short clevel = 0;
+            if (auto f = Slot<LevelFn>(c, addr::object::kSlotLevel)) Guarded([&] { clevel = f(c); });
+            if (clevel > 0) out->level = clevel - 1;
+        }
+    }
+    if (out->x >= 0) out->room = RoomAt(std::floor(out->x) + 0.5f, std::floor(out->y) + 0.5f, out->level);
     out->direction = ((Rd<int16_t>(o + addr::object::kDirection) % 8) + 8) % 8;
     if (def && !out->type) out->type = Rd<uint16_t>(def + addr::objd::kType);
     out->broken = Rd<int16_t>(o + addr::objvar::kBase + 2 * addr::objvar::kBroken) > 0;
@@ -114,7 +144,51 @@ Ptr LeadOf(Ptr o) {
 
 }  // namespace
 
+// The lot's objects and parts, kept a moment: one key press used to read every object of the lot
+// five to seven times (the navigator's refresh, the kinds' and rooms' lists, each room's name, the
+// next room), and the map read them twice a step. A change the mod makes itself (placing,
+// selling, a door's check) forgets them at once (ForgetObjects).
+constexpr ULONGLONG kObjectsKeptMs = 150;
+struct {
+    ULONGLONG at = 0;
+    Ptr module = 0;
+    std::vector<LotObject> list;
+} g_objectsKept;
+struct {
+    ULONGLONG at = 0;
+    Ptr module = 0;
+    std::vector<PlacedPart> list;
+} g_partsKept;
+
+void ForgetObjects() {
+    g_objectsKept.at = 0;
+    g_partsKept.at = 0;
+}
+
+std::vector<LotObject> ReadLotObjects();
+std::vector<PlacedPart> ReadPlacedParts();
+
 std::vector<LotObject> LotObjects() {
+    ULONGLONG now = GetTickCount64();
+    Ptr om = ObjectModule();
+    if (g_objectsKept.at && now - g_objectsKept.at < kObjectsKeptMs && g_objectsKept.module == om) return g_objectsKept.list;
+    g_objectsKept.list = ReadLotObjects();
+    g_objectsKept.at = now;
+    g_objectsKept.module = om;
+    return g_objectsKept.list;
+}
+
+std::vector<PlacedPart> PlacedParts() {
+    ULONGLONG now = GetTickCount64();
+    Ptr om = ObjectModule();
+    if (g_partsKept.at && now - g_partsKept.at < kObjectsKeptMs && g_partsKept.module == om) return g_partsKept.list;
+    g_partsKept.list = ReadPlacedParts();
+    g_partsKept.at = now;
+    g_partsKept.module = om;
+    return g_partsKept.list;
+}
+
+std::vector<LotObject> ReadLotObjects() {
     std::vector<LotObject> out;
     Ptr om = ObjectModule();
     if (!om) return out;
@@ -278,7 +352,7 @@ int ContainerOf(int objectId) {
     return o ? Rd<int16_t>(o + addr::object::kContainer) : 0;
 }
 
-std::vector<PlacedPart> PlacedParts() {
+std::vector<PlacedPart> ReadPlacedParts() {
     std::vector<PlacedPart> out;
     Ptr om = ObjectModule();
     if (!om) return out;

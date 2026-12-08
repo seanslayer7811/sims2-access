@@ -82,8 +82,11 @@ std::string Line(bool full) {
     cues::TileSense t = cues::Sense(g.level, g.x, g.y);
     if (t.offLot) parts.push_back(S(Str::PlaceOffLot));
     if (t.stairs && (all || layer == kObjects || layer == kWalls)) parts.push_back(S(Str::MapStairs));
-    std::string roomName = t.room >= 0 ? world::RoomNameAt(g.x + 0.5f, g.y + 0.5f, g.level) : "";
     bool roomChanged = t.room != g.lastRoom || g.level != g.lastLevel;
+    // The room's name (a vote of everything in it) only when it is said: a step inside one room
+    // needs none, and asking it every step made the arrows lag on a furnished lot.
+    bool sayRoom = full || roomChanged || layer == kRooms;
+    std::string roomName = t.room >= 0 && sayRoom ? world::RoomNameAt(g.x + 0.5f, g.y + 0.5f, g.level) : "";
     if (!roomName.empty() && layer == kRooms) {
         parts.push_back(roomName);
     } else if (!roomName.empty() && layer != kFloors && (full || roomChanged)) {

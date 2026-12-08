@@ -41,8 +41,7 @@ bool ReadFloors(Floors* f) {
     return f->data && f->nx > 0 && f->nx <= 256 && f->ny > 0 && f->ny <= 256 && f->nl > 0 && f->nl <= 16;
 }
 
-std::map<int, Surface> g_bySurface;  // pattern id -> surface, for the lot loaded (names can repeat)
-Ptr g_namesFor = 0;
+std::map<std::string, Surface> g_bySurface;  // a floor pattern's name -> its surface
 
 // From the floor's catalog definition, "surfacetype/subsort": the subsort says what a player
 // would call it (carpet, wood, tile, linoleum, stone, brick, poured), the surface type what its
@@ -119,15 +118,13 @@ Surface SurfaceAt(int level, int x, int y) {
     }
     int id = FloorPatternAt(level, x, y);
     if (!id) return level > 0 ? Surface::NoFloor : Surface::Ground;
-    Ptr p = Primary();
-    if (p != g_namesFor) {  // another lot: the ids name other floors
-        g_bySurface.clear();
-        g_namesFor = p;
-    }
-    auto it = g_bySurface.find(id);
+    // Kept by the floor's name, not its id: the ids are the lot's own and name other floors on the
+    // next lot, while the world database (and so Primary()) stays the same.
+    std::string name = FloorPatternName(id);
+    auto it = g_bySurface.find(name);
     if (it != g_bySurface.end()) return it->second;
-    Surface s = FromName(FloorPatternName(id));
-    g_bySurface[id] = s;
+    Surface s = FromName(name);
+    g_bySurface[name] = s;
     return s;
 }
 

@@ -11,10 +11,10 @@
     X(UnsupportedBuild, "Sims 2 accessibility: unsupported game version, mod disabled")                                \
     /* Key help (Ctrl+F1) */                                                                                           \
     X(KeysScreen, "Tab and Shift+Tab go from group to group; Up and Down go through a group, Left and Right too, or change a slider; Home and End go to the ends; Enter presses, and on a kind or a room opens its things; Backspace goes back; R repeats. Control+Up and Control+Down read the details of what was said, Control+Left and Control+Right switch between details and events.") \
-    X(KeysLot, "Lot: Tab goes through the needs, the action queue, things by kind, things by room and the game's panels. Page Down and Page Up go through the lot's things, nearest first; Shift with them changes the kind of thing, Control with them the room. Enter on a thing opens its interactions, or picks it up in buy mode; Control+Enter walks the selected Sim there. Control+E the Sim's state, Control+1 to 9 choose a Sim, Control+Up and Down the details.") \
+    X(KeysLot, "Lot: Tab goes through the needs, the action queue, things by kind, things by room and the game's panels. Page Down and Page Up go through the lot's things, nearest first; Shift with them changes the kind of thing, Control with them the room. The arrows never move through the things, kinds or rooms. Enter on a thing opens its interactions, or picks it up in buy mode; Control+Enter walks the selected Sim there. Control+E the Sim's state, Control+1 to 9 choose a Sim, Control+Up and Down the details.") \
     X(KeysPlacement, "Placing: arrows one tile, Shift five, Page Down and Page Up the spots where it fits, Control with them the rooms, Shift with them or comma and period turn it, Home back to the Sim, Enter puts it down, Delete sells it, Escape stops.") \
     X(KeysBuild, "Building: arrows move the corner, Shift five, PageUp and PageDown the level, Space marks the start, Enter builds from the mark, Control+Enter removes, Home back to the Sim, R repeats, Escape leaves.")\
-    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. Tab the panels.")\
+    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. After pressing the families panel's Move Family button, Delete on a lot with a family asks what the game asks about that family, as clicking the house does. Tab the panels.")\
     /* Control state */                                                                                                \
     X(Checked, "checked")                                                                                              \
     X(NotChecked, "not checked")                                                                                       \
@@ -84,6 +84,10 @@
     X(LotApartmentsEmpty, "apartment building, no tenants")                                                            \
     X(LotApartmentsWith, "apartment building: %s")                                                                     \
     X(FamilySummary, "%1$s: %2$d members, funds %3$s")                                                                 \
+    /* Neighborhood: Delete on a lot in the Move Family view */                                                      \
+    X(LotNoFamily, "no family lives here") \
+    X(LotHasHouse, "has a house") \
+    X(LotEmpty, "empty lot") \
     /* Money */                                                                                                        \
     X(Simoleons, "simoleons")                                                                                          \
     X(FundsNow, "funds %s, %s")                                                                                        \
@@ -91,6 +95,7 @@
     X(CategorySims, "Sims")                                                                                            \
     X(CategoryOther, "other objects")                                                                                  \
     X(NoObjects, "no objects here")                                                                                    \
+    X(ThingsPageKeys, "the arrows do not move here: Page Up and Page Down the things, with Shift the kinds, with Control the rooms") \
     X(FloorNumber, "floor %d")                                                                                         \
     X(NotOnLot, "not on a lot")                                                                                        \
     X(HereNow, "right here")                                                                                           \
@@ -215,6 +220,7 @@
     X(PlaceMoving, "moving %s: PageDown finds spots, Enter puts it down, Delete sells it, Escape puts it back")        \
     X(PlaceCannotPick, "%s cannot be picked up")                                                                       \
     X(PlaceSold, "%s sold")                                                                                            \
+    X(SellWithDelete, "Press Delete to sell it, or Escape to put it back.") \
     /* Build mode */                                                                                                   \
     X(BuildBegin, "%s: arrows move the corner, Space marks the start, Enter builds, Control+Enter removes, Escape leaves")\
     X(BuildCorner, "corner %1$d, %2$d")                                                                                \
@@ -338,7 +344,8 @@
     X(ObjPuddle, "puddle")                                                                                             \
     X(ObjAshes, "ashes")                                                                                               \
     X(ObjFire, "fire")                                                                                                 \
-    X(FindPrompt, "Find a thing of the lot: type part of its name. Up and Down go through what matches, Enter opens it, Escape cancels.")\
+    X(FindPrompt, "Find a thing of the lot: type part of its name. Page Down and Page Up go through what matches, Enter opens it, Escape cancels.")\
+    X(FindPageKeys, "the arrows do not move here: Page Down and Page Up go through what matches")                      \
     X(FindCount, "%1$s: %2$d found")                                                                                   \
     X(FindCountOne, "%s: 1 found")                                                                                     \
     X(FindNoMatch, "%s: nothing matches")                                                                              \
@@ -348,7 +355,7 @@
     X(FindCancelled, "search cancelled")                                                                               \
     X(FindNotNow, "Finish placing first: Escape, then Control+F.")                                                     \
     X(KeysFind, "Control+F finds a thing of the lot by typing part of its name.")                                      \
-    X(KeysPortalDelete, "Delete on a door or window of the lot's things removes it.")                                  \
+    X(KeysPortalDelete, "In buy mode, or build mode with the hand tool, Enter on any of the lot's things picks it up and Delete sells it.")\
     X(ZoomFar, "far view")                                                                                             \
     X(ZoomMedium, "medium view")                                                                                       \
     X(ZoomNear, "close view")                                                                                          \
@@ -422,7 +429,19 @@
     X(NoNextPage, "last page")                                                                                         \
     X(NoPreviousPage, "first page")                                                                                    \
     X(KeysCatalogPages, "In the catalogs of buy and build mode, Up and Down go through the products, Left and Right turn the pages.")\
-    X(KeysCatalogBack, "In buy mode, Backspace goes back from a subcategory to the categories.")\
+    X(KeysCatalogBack, "In buy mode, Enter on a category lists its subcategories and Enter on a subcategory its products; Backspace goes back a level.")\
+    X(KeysCatalogSearch, "Backslash searches the whole buy catalog by name: type, then Enter; Enter on a result picks it up, Backspace closes the results.")\
+    X(CatSearchPrompt, "Search the catalog: type part of a name, then Enter. Escape cancels.")                       \
+    X(CatSearchResults, "search results")                                                                              \
+    X(CatSearchCount, "%1$s: %2$d found")                                                                              \
+    X(CatSearchCountOne, "%s: 1 found")                                                                                \
+    X(CatSearchNoMatch, "nothing in the catalog matches %s; change the text, or Escape to stop searching")            \
+    X(CatSearchMore, "%d more not listed, type more of the name")                                                     \
+    X(CatSearchFinding, "finding %s in the catalog")                                                                   \
+    X(CatSearchNotFound, "%s is not in the catalog here")                                                              \
+    X(CatSearchBusy, "still finding the last one")                                                                     \
+    X(CatSearchNotBuyMode, "the catalog search works in buy mode")                                                     \
+    X(CatSearchPlacing, "put down what you are placing first, or Escape")                                             \
     X(LightLevel, "light %d%%")                                                                                        \
     /* Rewards */                                                                                                      \
     X(CannotAfford, "can't afford")                                                                                    \
@@ -433,6 +452,22 @@
     X(LtaChosen, "chosen, bought on Accept")                                                                           \
     X(LtaAvailable, "not chosen")                                                                                      \
     X(LtaLevel, "level %d")                                                                                            \
+    X(LtaTrackNeeds, "needs benefits")                                                                                 \
+    X(LtaTrackWork, "work benefits")                                                                                   \
+    X(LtaTrackPrimary, "primary aspiration benefits")                                                                  \
+    X(LtaTrackSecondary, "secondary aspiration benefits")                                                              \
+    X(GroupRewards, "rewards")                                                                                         \
+    X(GroupAspirationRewards, "aspiration rewards")                                                                    \
+    X(GroupCareerRewards, "career rewards")                                                                            \
+    X(RewardPointsLeft, "aspiration points to spend: %s")                                                              \
+    X(RewardFinding, "finding %s")                                                                                     \
+    X(RewardGone, "%s is no longer in the rewards")                                                                    \
+    X(RewardTooDear, "%1$s costs %2$s aspiration points, there are %3$s to spend")                                   \
+    X(RewardBusy, "still finding the last reward")                                                                     \
+    X(CareerRewardsNoJob, "no job, so no career rewards")                                                              \
+    X(CareerRewardsNone, "career: %s, no career rewards for it")                                                     \
+    X(KeysBackOut, "Backspace goes back: from a panel to the button that opened it, out of a list, or out of a dialog.")\
+    X(KeysRewards, "In the Sim panel's rewards every reward is in one list; Enter on one picks it up to place it.")    \
     X(MemoryGood, "good memory")                                                                                       \
     X(MemoryBad, "bad memory")                                                                                         \
     X(KeysButton, "Keys for this screen")                                                                           \

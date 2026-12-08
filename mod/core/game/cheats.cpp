@@ -61,7 +61,7 @@ void DevCommand(const std::string& line) {
         // !ground x y level: a click on that tile (nothing else under the cursor)
         SetPickOverride(true, a + 0.5f, b + 0.5f, c);
         ForceNoObjectPick();
-        MouseClick(1280, 640);
+        MouseClick(SceneCenter().x, SceneCenter().y);
     }
     else if (!strcmp(name, "pie")) ShowInteractions(a);
     else if (!strcmp(name, "fam")) {

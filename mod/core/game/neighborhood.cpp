@@ -104,23 +104,43 @@ void InitNeighborhoodHooks() {
              (void**)&g_lotAtScreen);
 }
 
-bool ClickLotWithTool(int lotId) {
-    Ptr tool = CurrentTool();
-    // The neighborhood's tool is always this one; it moves a family only once one is chosen.
-    if (!IsKindOf(tool, "cTSUserToolNeighborhoodMoveIn") || !Rd<int>(tool + addr::nhoodtool::kChosenFamily)) return false;
+bool EvictToolActive() { return IsKindOf(CurrentTool(), "cTSUserToolEvictFamily"); }
+
+namespace {
+
+// A click on a lot with the neighborhood's current tool, as the mouse makes it.
+bool ClickLotWith(Ptr tool, int lotId, const char* what) {
     typedef void(__thiscall * DispatchFn)(Ptr, int, int, int*);
     Ptr vt = Rd<Ptr>(tool);
     auto dispatch = InImage(vt) ? (DispatchFn)Rd<Ptr>(vt + addr::nhoodtool::kSlotDispatch * 4) : nullptr;
     if (!dispatch) return false;
-    int pos[2] = {1280, 640};
+    POINT c = SceneCenter();
+    int pos[2] = {c.x, c.y};
     MouseMove(pos[0], pos[1]);  // the tool reads mouse input only while a cursor shows
     g_forcedLot = lotId;
-    Log("move-in tool %p: click on lot %d", (void*)tool, lotId);
+    Log("%s tool %p: click on lot %d", what, (void*)tool, lotId);
     // A dialog the click opens runs its loop inside this call; the mod keeps ticking meanwhile.
     bool ok = Guarded([&] { dispatch(tool, 0, 4, pos); });
     ok = ok && Guarded([&] { dispatch(tool, 0, 5, pos); });
     g_forcedLot = -1;
     return ok;
+}
+
+}  // namespace
+
+bool ClickLotWithTool(int lotId) {
+    Ptr tool = CurrentTool();
+    // The neighborhood's tool is always this one; it moves a family only once one is chosen.
+    if (!IsKindOf(tool, "cTSUserToolNeighborhoodMoveIn") || !Rd<int>(tool + addr::nhoodtool::kChosenFamily)) return false;
+    return ClickLotWith(tool, lotId, "move-in");
+}
+
+bool ClickLotWithEvictTool(int lotId) {
+    // The families panel's Move Family button makes the evict tool current; a click on a lot asks
+    // what the game asks about its family (same dispatcher and lot pick: vtable slots 8 and 24).
+    Ptr tool = CurrentTool();
+    if (!IsKindOf(tool, "cTSUserToolEvictFamily")) return false;
+    return ClickLotWith(tool, lotId, "move-family");
 }
 
 bool ShowLotInfo(int lotId, int arg2, int mode) {

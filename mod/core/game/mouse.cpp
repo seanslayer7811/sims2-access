@@ -73,6 +73,12 @@ bool MoveRealPointer(int screenX, int screenY) {
     return g_setCursorPos ? g_setCursorPos(screenX, screenY) != 0 : SetCursorPos(screenX, screenY) != 0;
 }
 
+POINT SceneCenter() {
+    RECT r = {};
+    if (!g_hwnd || !GetClientRect(g_hwnd, &r) || r.right < 64 || r.bottom < 64) return {1280, 640};
+    return {r.right / 2, r.bottom * 2 / 5};
+}
+
 void MouseMove(int x, int y) {
     g_active = true;
     g_client = {x, y};

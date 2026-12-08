@@ -29,6 +29,10 @@ enum class Role {
                     // Enter takes it out to place it on the lot
     ModManual,  // the "mod help" group's buttons: Enter says this screen's keys, as Control+F1
                 // does (number 1), or opens the manual (number 2, nav/manual.h)
+    CatalogResult,  // a product found by the catalog search (number = its index in the results):
+                    // Enter finds it in the catalog and picks it up (nav/catalog_search.h)
+    Reward,     // a reward of the Sim panel's aspiration or career rewards, all pages listed (widget = the
+                // catalog window, number = its index + 1): Enter turns to its page and picks it up (nav/rewards.h)
 };
 
 struct Item {
@@ -61,6 +65,7 @@ constexpr Ptr kQueueGroup = 4;
 constexpr Ptr kKindsGroup = 5;   // the lot's things by kind (nav/world.h), then a kind's things
 constexpr Ptr kRoomsGroup = 6;   // the lot's things by room, then a room's things
 constexpr Ptr kModHelpGroup = 7; // the main screen's last group: this screen's keys, the manual
+constexpr Ptr kCatalogSearchGroup = 8;  // buy mode: what the catalog search found
 
 inline bool IsReadOnly(const Item& it) { return it.role == Role::Text; }
 
