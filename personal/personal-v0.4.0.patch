@@ -1,0 +1,803 @@
+--- a/docs/manual/en.md
++++ b/docs/manual/en.md
+@@ -84,6 +84,10 @@
+ To move a family in, choose the family in the family bin (the families panel), then press Enter
+ on a lot: the game asks whether to move them in and what it costs.
+ 
++To move a family out to the family bin, press the families panel's Move Family button, then press
++Delete on their lot in the lots list: the game asks first, as when the house is clicked. The lot
++and its house stay. Delete does this only while Move Family is on.
++
+ ## Creating a family and Sims
+ 
+ Create a Family, Create a Sim and Create a Pet are groups like any screen:
+@@ -123,6 +127,7 @@
+ |---|---|
+ | Control+1 to Control+9 | Select the first to ninth Sim of the family. |
+ | Control+E | The selected Sim in one line: where, what it is doing, urgent needs. |
++| Control+P | The selected Sim's aspiration points to spend on rewards ("Carlos Contreras: 1,200 aspiration points"). |
+ | Control+Shift+E | What a Sim looks like: age, hair, skin, eyes, glasses, body and outfit, in the game's words. The Sim focused among the lot's things, else the selected one. A Sim's details (Control+Up on it) say it too. |
+ | Control+Shift+A | What a Sim's body is doing now, described from the animations the game runs on it: the idles, reactions and ways of doing things that make the game's charm. The Sim focused among the lot's things, else the selected one. |
+ | Control+T | Say each new hour of the clock ("it is 14:00"), or stop. Useful at the fastest speed. |
+@@ -153,7 +158,7 @@
+ | Control+Enter | Walk the selected Sim to the thing. |
+ | Control+Shift+Enter | Run there. |
+ | Control+F | Find a thing: type part of its name ("tel" finds the telephone, accents do not matter). Up and Down go through what matches, Enter acts on it, Control+Enter walks there, Delete removes a door or window, Escape goes back to where you were. |
+-| Delete | On a door or window, in buy mode or with build mode's hand: picks it up and sells it, refunded. |
++| Delete | On any of the lot's things (not a Sim), in buy mode or with build mode's hand: picks it up and sells it, refunded. In live mode only doors and windows (it says to use buy mode). |
+ 
+ Sims with a job on the lot say it: "Ravi Pérez, mail carrier", the waiter, the chef, the gardener, the maid. A pet's food bowl says whether it has food. The taxi and other cars at the curb, the car that picks a Sim up for an outing among them, are among the other things while they wait.
+ 
+@@ -224,7 +229,8 @@
+ | Key | What it does |
+ |---|---|
+ | Left, Right | The previous or next page of the catalog, from its first product ("last page" at the end); Up and Down go product by product. |
+-| Backspace | Back from a subcategory (dining chairs) to the categories. |
++| Enter | On a category (Seating), its subcategories (dining chairs); on a subcategory, its products. |
++| Backspace | Back a level: from the products to the subcategories, from a subcategory to the categories (on the one that was open). |
+ 
+ ### Placing an object
+ 
+--- a/mod/core/game/mouse.cpp
++++ b/mod/core/game/mouse.cpp
+@@ -73,6 +73,12 @@
+     return g_setCursorPos ? g_setCursorPos(screenX, screenY) != 0 : SetCursorPos(screenX, screenY) != 0;
+ }
+ 
++POINT SceneCenter() {
++    RECT r = {};
++    if (!g_hwnd || !GetClientRect(g_hwnd, &r) || r.right < 64 || r.bottom < 64) return {1280, 640};
++    return {r.right / 2, r.bottom * 2 / 5};
++}
++
+ void MouseMove(int x, int y) {
+     g_active = true;
+     g_client = {x, y};
+--- a/mod/core/game/mouse.h
++++ b/mod/core/game/mouse.h
+@@ -8,6 +8,11 @@
+ namespace game {
+ 
+ void InitMouse(HWND gameWindow);  // after InitHooks (MinHook)
++
++// Where the mod clicks the 3D view: the middle of the window, a little above it, away from the
++// panels (client coordinates; (1280, 640) on a 2560x1600 window). Follows the window's real size:
++// the game is not DPI aware, so with display scaling its client is smaller than the screen.
++POINT SceneCenter();
+ 
+ // Client coordinates of the game window (its full size, e.g. 2560x1600).
+ void MouseMove(int x, int y);
+--- a/mod/core/game/neighborhood.cpp
++++ b/mod/core/game/neighborhood.cpp
+@@ -104,23 +104,43 @@
+              (void**)&g_lotAtScreen);
+ }
+ 
+-bool ClickLotWithTool(int lotId) {
+-    Ptr tool = CurrentTool();
+-    // The neighborhood's tool is always this one; it moves a family only once one is chosen.
+-    if (!IsKindOf(tool, "cTSUserToolNeighborhoodMoveIn") || !Rd<int>(tool + addr::nhoodtool::kChosenFamily)) return false;
++bool EvictToolActive() { return IsKindOf(CurrentTool(), "cTSUserToolEvictFamily"); }
++
++namespace {
++
++// A click on a lot with the neighborhood's current tool, as the mouse makes it.
++bool ClickLotWith(Ptr tool, int lotId, const char* what) {
+     typedef void(__thiscall * DispatchFn)(Ptr, int, int, int*);
+     Ptr vt = Rd<Ptr>(tool);
+     auto dispatch = InImage(vt) ? (DispatchFn)Rd<Ptr>(vt + addr::nhoodtool::kSlotDispatch * 4) : nullptr;
+     if (!dispatch) return false;
+-    int pos[2] = {1280, 640};
++    POINT c = SceneCenter();
++    int pos[2] = {c.x, c.y};
+     MouseMove(pos[0], pos[1]);  // the tool reads mouse input only while a cursor shows
+     g_forcedLot = lotId;
+-    Log("move-in tool %p: click on lot %d", (void*)tool, lotId);
++    Log("%s tool %p: click on lot %d", what, (void*)tool, lotId);
+     // A dialog the click opens runs its loop inside this call; the mod keeps ticking meanwhile.
+     bool ok = Guarded([&] { dispatch(tool, 0, 4, pos); });
+     ok = ok && Guarded([&] { dispatch(tool, 0, 5, pos); });
+     g_forcedLot = -1;
+     return ok;
++}
++
++}  // namespace
++
++bool ClickLotWithTool(int lotId) {
++    Ptr tool = CurrentTool();
++    // The neighborhood's tool is always this one; it moves a family only once one is chosen.
++    if (!IsKindOf(tool, "cTSUserToolNeighborhoodMoveIn") || !Rd<int>(tool + addr::nhoodtool::kChosenFamily)) return false;
++    return ClickLotWith(tool, lotId, "move-in");
++}
++
++bool ClickLotWithEvictTool(int lotId) {
++    // The families panel's Move Family button makes the evict tool current; a click on a lot asks
++    // what the game asks about its family (same dispatcher and lot pick as the move-in tool).
++    Ptr tool = CurrentTool();
++    if (!IsKindOf(tool, "cTSUserToolEvictFamily")) return false;
++    return ClickLotWith(tool, lotId, "move-family");
+ }
+ 
+ bool ShowLotInfo(int lotId, int arg2, int mode) {
+--- a/mod/core/game/neighborhood.h
++++ b/mod/core/game/neighborhood.h
+@@ -40,6 +40,11 @@
+ // With a family chosen in the family bin (the move-in tool), a click on a lot as the mouse makes
+ // it: the game then asks what it asks (buy the lot, move in). False when no family is chosen.
+ bool ClickLotWithTool(int lotId);
++// The families panel's Move Family tool (cTSUserToolEvictFamily, on while its toggle button is):
++// a click on a lot as the mouse makes it, so the game asks what it asks about the family living
++// there. False when that tool is not the current one.
++bool EvictToolActive();
++bool ClickLotWithEvictTool(int lotId);
+ void InitNeighborhoodHooks();  // from InitHooks
+ 
+ }  // namespace game
+--- a/mod/core/input/keyboard.cpp
++++ b/mod/core/input/keyboard.cpp
+@@ -66,6 +66,7 @@
+ constexpr LPARAM kGameKey = 1 << 26;  // posted by the mod for the game's own binding (PostGameKey)
+ bool g_syntheticDown[256] = {};
+ bool g_synthetic = false;
++bool g_repeat = false;  // the key is held down (Windows' auto-repeat, lParam bit 30)
+ bool Held(int vk) {
+     return g_synthetic ? g_syntheticDown[vk] : (game::RealGetAsyncKeyState(vk) & 0x8000) != 0;
+ }
+@@ -287,6 +288,11 @@
+         if (shift) nav::live::ToggleFollow();
+         else nav::FindBegin();
+         return true;
++    case 'P':  // Ctrl+P: the selected Sim's aspiration points (P alone is the game's pause)
++        if (!ctrl || shift || !lot) return false;
++        g_swallowChar = 'p';
++        nav::live::SayAspirationPoints();
++        return true;
+     case 'E':  // Ctrl+E the selected Sim's state, Ctrl+Shift+E what a Sim looks like
+         if (!ctrl || !lot) return false;
+         g_swallowChar = 'e';
+@@ -322,7 +328,10 @@
+         else SayKeyHelp();  // the keys of what is in front of the player
+         return true;
+     case VK_DELETE:
+-        if (!lot || nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
++        // Move Family: one press, one click on the house; a held key never clicks again (the
++        // game's own Yes / No question is the only way the family moves out).
++        if (!lot) return !typing && !ctrl && !shift && nav::DeleteInNeighborhood(g_repeat);
++        if (nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
+         return nav::world::RemoveFocusedPortal();
+     case 'R':
+         if (typing || shift || ctrl) return false;
+@@ -356,6 +365,7 @@
+     }
+     LogVerbose("key down vk=0x%02x lparam=0x%08lx", (unsigned)vk, (unsigned long)lp);
+     g_synthetic = (lp & kSyntheticKey) != 0;
++    g_repeat = (lp & (1 << 30)) != 0;
+     if (IsModifier(vk)) {
+         if (g_synthetic) {
+             g_syntheticDown[vk] = true;
+@@ -364,7 +374,7 @@
+         return false;
+     }
+     bool ctrl = Held(VK_CONTROL);
+-    bool ctrlKey = vk == VK_F1 || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == 'E' || vk == 'F' || vk == 'N' || vk == 'T' || vk == 'L' || (vk >= '1' && vk <= '9') ||
++    bool ctrlKey = vk == VK_F1 || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == 'E' || vk == 'P' || vk == 'F' || vk == 'N' || vk == 'T' || vk == 'L' || (vk >= '1' && vk <= '9') ||
+                    vk == VK_PRIOR || vk == VK_NEXT || vk == VK_RETURN || vk == 'M' ||
+                    ((vk == 'S' || vk == 'V' || vk == 'A') && Held(VK_SHIFT));  // the mod's Ctrl combinations
+     if (Held(VK_MENU) || (ctrl && !ctrlKey)) return false;
+--- a/mod/core/nav/collect.cpp
++++ b/mod/core/nav/collect.cpp
+@@ -861,6 +861,36 @@
+     return g;
+ }
+ 
++// Buy mode's panel: its categories, a category's subcategories (with their Back) and the rooms
++// come first, together, read as a page is (left to right, row by row); the tools and the sort
++// buttons after them. Read column by column they were mixed with the tools, so some
++// subcategories came only after Sort by Room (the player, 2026-11-23). They are the buttons of the
++// panel's sort frames (EP9 ui.package 0x49060004): 0xa000 the categories, 0xb100 ... 0xb900 each
++// category's subcategories, 0xc000 the rooms, 0xd000 a room's categories, 0xf000 the community sorts.
++static bool InBuySortFrame(const Item& it) {
++    Ptr parent = it.widget ? game::Parent(it.widget) : 0;
++    uint32_t id = parent ? game::WinId(parent) : 0;
++    return id >= 0xa000 && id <= 0xf000 && (id & 0xff) == 0;
++}
++
++static void BuyPanelOrder(Group& g) {
++    std::vector<Item> sorts, rest;
++    for (Item& it : g.items) (InBuySortFrame(it) ? sorts : rest).push_back(std::move(it));
++    std::stable_sort(sorts.begin(), sorts.end(), [](const Item& a, const Item& b) { return a.rect.top < b.rect.top; });
++    // rows: buttons whose tops are within half a button of the row's first
++    std::vector<Item> ordered;
++    for (size_t i = 0; i < sorts.size();) {
++        LONG top = sorts[i].rect.top, half = std::max<LONG>((sorts[i].rect.bottom - sorts[i].rect.top) / 2, 4);
++        size_t j = i;
++        while (j < sorts.size() && sorts[j].rect.top - top <= half) j++;
++        std::stable_sort(sorts.begin() + i, sorts.begin() + j, [](const Item& a, const Item& b) { return a.rect.left < b.rect.left; });
++        for (size_t k = i; k < j; k++) ordered.push_back(std::move(sorts[k]));
++        i = j;
++    }
++    for (Item& it : rest) ordered.push_back(std::move(it));
++    g.items = std::move(ordered);
++}
++
+ std::vector<Group> Collect(Ptr root) {
+     std::vector<Group> out;
+     if (!root || !game::Visible(root)) return out;
+@@ -960,6 +990,7 @@
+                 g.items = sorted;
+             }
+         }
++        if (g.proc == "cTSWinProcBuyPanel") BuyPanelOrder(g);
+         // Controls that still share a label (four "Tono de piel" swatches, two body shapes) are
+         // told apart by their order: "Tono de piel 2".
+         std::map<std::string, int> counts, seen;
+--- a/mod/core/nav/live.cpp
++++ b/mod/core/nav/live.cpp
+@@ -467,6 +467,17 @@
+     for (const NeedValue& n : needs) details.push_back(util::Format(S(Str::MotiveValue), n.name.c_str(), n.percent));
+     buffers::SetDetails(details);
+     speech::Say(line);
++}
++
++void SayAspirationPoints() {
++    // Person data 161 holds the points in tens (as WatchAspiration and the rewards' "can't
++    // afford" read it): 120 is 1,200 points, what the rewards panel shows.
++    int sim = game::SelectedSimId(), points = 0;
++    if (!sim || !game::PersonDatum(sim, game::addr::person::kDataRewardPoints, &points)) {
++        speech::Say(S(Str::NoSimSelected));
++        return;
++    }
++    speech::Say(util::Format(S(Str::AspirationPointsNow), SimName(sim).c_str(), util::Grouped(points * 10).c_str()));
+ }
+ 
+ std::string RatingName(int rating) {
+--- a/mod/core/nav/live.h
++++ b/mod/core/nav/live.h
+@@ -15,6 +15,7 @@
+ 
+ void CancelQueued(const Item& it);  // Enter on a queued action: the game's cancel (a click)
+ void SayStatus();                   // Ctrl+E
++void SayAspirationPoints();         // Ctrl+P: the selected Sim's aspiration points to spend
+ void Tick();                        // speed and pause changes, the family watch
+ void SelectMember(int index);       // Ctrl+1..9: the n-th Sim of the family (its portrait)
+ std::string RatingName(int rating);  // a catalog rating (game::Product::ratings index): the need's name
+--- a/mod/core/nav/navigator.cpp
++++ b/mod/core/nav/navigator.cpp
+@@ -9,6 +9,7 @@
+ #include "../game/cheats.h"
+ #include "../game/gz.h"
+ #include "../game/mouse.h"
++#include "../game/neighborhood.h"
+ #include "../game/rtti.h"
+ #include "../input/keyboard.h"
+ #include "../speech/speech.h"
+@@ -73,6 +74,17 @@
+     ULONGLONG toolAt = 0;
+     std::string toolName, toolBefore;
+     bool catalogNamed = false;
++    // A press in buy mode's panel (a category, a subcategory, Back, the sort buttons): once the
++    // panel and the catalog have settled, focus goes to what it brought (FinishBuyPress). Before
++    // this, the catalog appearing after a category's press took the focus, past the subcategories.
++    ULONGLONG buyAt = 0;
++    Ptr buyPressed = 0;
++    bool buyBack = false;                  // the press was the panel's Back
++    std::set<Ptr> buyBefore;               // the panel's buttons before the press
++    std::string buyCatalogBefore;
++    Ptr buyCategory = 0;                   // the category whose subcategories show: Back lands on it
++    std::vector<Ptr> buySubcategories;     // its subcategories, for Backspace from the products
++    Ptr buySubcategory = 0;                // the subcategory last pressed
+ };
+ 
+ using util::AppendSentence;
+@@ -299,6 +311,7 @@
+         g.announcedGroups.clear();
+         g.knownGroups.clear();
+         buffers::ClearDetails();
++        g.buyAt = 0;  // a dialog came up: it is the news
+     }
+     g.groups = Collect(root);
+     std::set<Ptr> keys;
+@@ -336,7 +349,9 @@
+     if (!focusKept && !(g.focusGroupKey && StayInGroup())) FocusDefault();
+     if (g.announcePending && now - g.changedAt >= kSettleMs) {
+         g.announcePending = false;
+-        if (!focusKept || appeared * 2 >= (int)keys.size()) {
++        if (g.buyAt) {
++            // a press in buy mode's panel: FinishBuyPress says where the focus lands
++        } else if (!focusKept || appeared * 2 >= (int)keys.size()) {
+             if (appeared * 2 >= (int)keys.size()) FocusDefault();
+             Announce();
+         } else {
+@@ -349,7 +364,10 @@
+                 if (g.knownGroups.count(group.key) || group.key < 0x10000) continue;
+                 for (const Item& it : group.items)
+                     if (it.role == Role::Text) AppendSentence(texts, it.label);
+-                if (panel < 0 && !IsTextOnly(group)) panel = gi;
++                // buy mode's catalog comes with a category's subcategories: they take the focus
++                // (FinishBuyPress), the catalog is the level after them
++                bool buyCatalog = group.proc == "cTSWinProcCatalog" && game::CurrentModeClass() == "cTSUIModeBuy";
++                if (panel < 0 && !IsTextOnly(group) && !buyCatalog) panel = gi;
+             }
+             if (!texts.empty()) buffers::Event(texts);
+             if (panel >= 0) {
+@@ -362,7 +380,7 @@
+         g.knownGroups = keys;
+         const Item* it = Focused();
+         // a catalog page being turned says its own line once the page shows
+-        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup) AnnounceFocus(true);
++        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup && !g.buyAt) AnnounceFocus(true);
+     }
+ }
+ 
+@@ -409,6 +427,89 @@
+         AnnounceFocus(true);
+         return;
+     }
++}
++
++// Buy mode's "Atrás" (back from a subcategory to the categories): Backspace presses it, as the
++// Sims 1 mod's. Each category's subcategory frame has its own (EP9 ui.package 0x49060004, the
++// buy panel cTSWinProcBuyPanel): 0xb110 Comfort's, 0xb210 Surfaces', ... 0xb910 Hobbies'; 0xda00
++// the room sort's; 0xb1000 ... 0xb5000 the community sorts'. Only 0xb110 was known before, so
++// Backspace worked in Comfort alone.
++bool IsBuyPanelBack(uint32_t id) {
++    if (id >= 0xb110 && id <= 0xb910 && (id & 0xff) == 0x10) return true;
++    if (id >= 0xb1000 && id <= 0xb5000 && (id & 0xfff) == 0) return true;
++    return id == 0xda00;
++}
++constexpr ULONGLONG kBuyPressGiveUpMs = 3000;  // the panel never settled: say where the focus is
++
++// Before a press in buy mode's panel (group gi): what the panel and the catalog show.
++void BeginBuyPress(int gi, Ptr widget) {
++    g.buyAt = GetTickCount64();
++    g.buyPressed = widget;
++    g.buyBack = IsBuyPanelBack(game::WinId(widget));
++    g.buyBefore.clear();
++    for (const Item& it : g.groups[gi].items) g.buyBefore.insert(it.widget);
++    g.buyCatalogBefore = CatalogContents(g.groups);
++}
++
++// After it: a category (or a sort button) brought new buttons into the panel, its subcategories
++// (or the categories): the focus goes to the first, or after Back to the category that was open.
++// A subcategory changed the catalog: the focus goes to its first product.
++void FinishBuyPress(ULONGLONG now) {
++    if (!g.buyAt || now - g.buyAt < kToolPressMs) return;
++    if (g.announcePending && now - g.buyAt < kBuyPressGiveUpMs) return;
++    g.buyAt = 0;
++    g.groups = Collect(g.root);
++    for (int gi = 0; gi < (int)g.groups.size(); gi++) {
++        const Group& gr = g.groups[gi];
++        if (gr.proc != "cTSWinProcBuyPanel") continue;
++        int land = -1;
++        bool hasBack = false;
++        std::vector<Ptr> added;
++        for (int ii = 0; ii < (int)gr.items.size(); ii++) {
++            const Item& it = gr.items[ii];
++            if (!it.widget || IsReadOnly(it)) continue;
++            if (IsBuyPanelBack(game::WinId(it.widget))) {
++                hasBack = true;
++                continue;
++            }
++            if (g.buyBefore.count(it.widget)) continue;
++            added.push_back(it.widget);
++            if (land < 0 || (g.buyBack && it.widget == g.buyCategory)) land = ii;
++        }
++        if (land < 0) break;
++        if (hasBack && !g.buyBack) {  // into a category: its subcategories
++            g.buyCategory = g.buyPressed;
++            g.buySubcategories = added;
++        } else {                      // back to the categories (or a sort button's)
++            g.buySubcategories.clear();
++        }
++        g.buySubcategory = 0;
++        Log("buy panel: %d new buttons, focus on %s", (int)added.size(), gr.items[land].label.c_str());
++        SetFocus(gi, land);
++        AnnounceFocus(true);
++        return;
++    }
++    // A subcategory goes to its products even when the catalog shows the same ones ("All" right
++    // after its category, which already shows them all).
++    std::string catalog = CatalogContents(g.groups);
++    bool subcategory = std::find(g.buySubcategories.begin(), g.buySubcategories.end(), g.buyPressed) != g.buySubcategories.end();
++    if (!g.buyBack && !catalog.empty() && (catalog != g.buyCatalogBefore || subcategory)) {
++        for (int gi = 0; gi < (int)g.groups.size(); gi++) {
++            const Group& gr = g.groups[gi];
++            if (gr.proc != "cTSWinProcCatalog") continue;
++            int at = -1;
++            for (int i = 0; i < (int)gr.items.size() && at < 0; i++)
++                if (gr.items[i].role == Role::Product) at = i;
++            if (at < 0) break;
++            g.buySubcategory = g.buyPressed;
++            SetFocus(gi, at);
++            AnnounceFocus(true);
++            return;
++        }
++    }
++    // Nothing new to go to: the focus, if the press moved it (its button went away).
++    const Item* it = Focused();
++    if (it && it->widget != g.buyPressed) AnnounceFocus(true);
+ }
+ 
+ // Ctrl+F's state (the code further down); where things were, for Escape.
+@@ -486,6 +587,7 @@
+     }
+     FinishPageTurn(now);
+     FinishToolPress(now);
++    FinishBuyPress(now);
+     // A dialog or menu came up, or the lot went away: the typing is the game's again.
+     if (g_find.active && (InputRoot() != game::MainWindow() || !world::LotViewActive())) g_find.active = false;
+     world::Tick();
+@@ -682,6 +784,12 @@
+         speech::Say(Describe(*it));
+         return;
+     }
++    // The game's sell panel ("click here or press Delete to sell"): only Delete sells, so Enter
++    // never sells by accident (it is what picks up and puts down).
++    if (world::InSellPanel(it->widget)) {
++        speech::Say(S(Str::SellWithDelete));
++        return;
++    }
+     // The family tree: Enter picks a Sim up, Enter on another drops it there (the game then asks
+     // how they are related); Enter on the same one again puts it down.
+     if (InFamilyTree(it->widget)) {
+@@ -712,15 +820,14 @@
+         g.toolName = it->label;
+         g.toolBefore = CatalogContents(g.groups);
+     }
++    if (g.groups[g.group].proc == "cTSWinProcBuyPanel" && it->role != Role::Product) BeginBuyPress(g.group, it->widget);
+     game::Press(it->widget);
+     if (it->role == Role::Product && it->buyObject) placement::Begin(it->label);
+     else if (it->role == Role::Product) build::Begin(it->label);
+ }
+ 
+-// Buy mode's "Atrás" (back from a subcategory to the categories), window id 0xb110 in the buy
+-// panel (cTSWinProcBuyPanel; read live 2026-11-10): Backspace presses it, as the Sims 1 mod's.
+-constexpr uint32_t kBuyPanelBack = 0xb110;
+-
++// Backspace in buy mode (IsBuyPanelBack: every category's Back, not only Comfort's 0xb110):
++// from the products up to the subcategories, from there the panel's Back to the categories.
+ bool CatalogBack() {
+     if (!world::LotViewActive()) return false;
+     for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+@@ -728,8 +835,26 @@
+         if (gr.proc != "cTSWinProcBuyPanel") continue;
+         for (int ii = 0; ii < (int)gr.items.size(); ii++) {
+             Ptr w = gr.items[ii].widget;
+-            if (!w || game::WinId(w) != kBuyPanelBack || !game::Visible(w) || !game::Enabled(w)) continue;
++            if (!w || !IsBuyPanelBack(game::WinId(w)) || !game::Visible(w) || !game::Enabled(w)) continue;
++            // From the products: up to the subcategories first (category, subcategory, product
++            // are three levels, NAVIGATION.md), on the one last pressed.
++            if (g.group >= 0 && g.groups[g.group].proc == "cTSWinProcCatalog" && !g.buySubcategories.empty()) {
++                int land = -1;
++                for (int si = 0; si < (int)gr.items.size(); si++) {
++                    Ptr s = gr.items[si].widget;
++                    if (!s || std::find(g.buySubcategories.begin(), g.buySubcategories.end(), s) == g.buySubcategories.end())
++                        continue;
++                    if (s == g.buySubcategory) land = si;
++                    else if (land < 0) land = si;
++                }
++                if (land >= 0) {
++                    SetFocus(gi, land);
++                    AnnounceFocus(true);
++                    return true;
++                }
++            }
+             Log("buy panel: back");
++            BeginBuyPress(gi, w);
+             game::Press(w);
+             // the categories come back in the panel's group (the refresh says where the focus
+             // lands when the button goes)
+@@ -912,6 +1037,16 @@
+ bool FocusOnThing() {
+     const Item* it = Focused();
+     return it && it->role == Role::LotObject;
++}
++
++bool DeleteInNeighborhood(bool repeat) {
++    if (!neighborhood::ViewActive() || game::ModalWindow()) return false;
++    Refresh(GetTickCount64());
++    const Item* it = Focused();
++    if (!it || it->role != Role::Lot) return false;
++    if (repeat) return game::EvictToolActive();  // held down: swallowed, never a second click
++    Item lot = *it;  // the lists are collected again while the game's question is up
++    return neighborhood::DeleteOnLot(lot);
+ }
+ 
+ // PageUp/PageDown (nav/world.h): the lot's things from anywhere in the lot view. A kind or room
+--- a/mod/core/nav/navigator.h
++++ b/mod/core/nav/navigator.h
+@@ -47,6 +47,10 @@
+ void FindCancel();
+ void FindEnd();              // over, with the matches left as they are (another key took over)
+ bool FocusOnThing();         // the focus is on a thing of the lot
++// Delete in the neighborhood view, on a lot while the families panel's Move Family button is on:
++// clicks the lot with that tool (the game asks about the family). False anywhere else. A repeat
++// (the key held down) is taken there but does nothing.
++bool DeleteInNeighborhood(bool repeat);
+ 
+ game::Ptr FocusedWidget();
+ bool FocusedIsTextField();
+--- a/mod/core/nav/nhood_view.cpp
++++ b/mod/core/nav/nhood_view.cpp
+@@ -6,6 +6,8 @@
+ #include "../game/gz.h"
+ #include "../game/neighborhood.h"
+ #include "../game/rtti.h"
++#include "../speech/speech.h"
++#include "../util/log.h"
+ #include "../util/strings.h"
+ #include "../util/text.h"
+ #include "buffers.h"
+@@ -118,8 +120,22 @@
+ void OpenLot(const Item& it) {
+     // A family chosen in the family bin: the lot is clicked with the game's move-in tool, which
+     // asks whether to move the family there (and at what cost). Otherwise the lot's panel opens.
++    // (Unchanged: in the Move Family view too, Enter opens the lot's panel; Delete is the click.)
+     if (game::ClickLotWithTool(it.number)) return;
+     game::ShowLotInfo(it.number, it.family, 0);
+ }
+ 
++bool DeleteOnLot(const Item& it) {
++    // Only in the families panel's Move Family view: Delete on a lot is the click a sighted
++    // player makes on the house with that tool, and the game asks what it asks about the family.
++    if (!game::EvictToolActive()) return false;
++    if (!it.family) {
++        speech::Say(S(Str::LotNoFamily));
++        return true;
++    }
++    Log("move family view: delete on lot %d (family %d)", it.number, it.family);
++    game::ClickLotWithEvictTool(it.number);
++    return true;
++}
++
+ }  // namespace nav::neighborhood
+--- a/mod/core/nav/nhood_view.h
++++ b/mod/core/nav/nhood_view.h
+@@ -12,5 +12,8 @@
+ Group LotsGroup();              // kLotsGroup: every lot, homes of families first
+ std::vector<std::string> LotDetails(const Item& it);
+ void OpenLot(const Item& it);   // shows the lot info panel for it
++// Delete on a lot, in the families panel's Move Family view only: the lot is clicked with that
++// tool and the game asks its own question. False (the key is not taken) outside that view.
++bool DeleteOnLot(const Item& it);
+ 
+ }  // namespace nav::neighborhood
+--- a/mod/core/nav/placement.cpp
++++ b/mod/core/nav/placement.cpp
+@@ -54,6 +54,7 @@
+     ULONGLONG sentAt = 0;
+     bool placing = false;         // Enter was pressed: see whether the object went down
+     ULONGLONG placedAt = 0;
++    ULONGLONG emptySince = 0;     // when the hand was first seen empty (0: holding)
+     bool jitter = false;
+     // The spots where the held object fits (in its current direction), found by a scan.
+     std::vector<Spot> spots;
+@@ -102,6 +103,7 @@
+ 
+ void Stop() {
+     game::SetPickOverride(false);
++    game::ClearObjectPick();  // a pick-up cut short must not leave every later object pick forced
+     game::MouseRelease();
+     g = State();
+ }
+@@ -964,7 +966,17 @@
+ }
+ 
+ bool OnKey(WPARAM vk, bool shift, bool ctrl) {
+-    if (!g.active || g.pickingUp || g.removing) return false;
++    if (!g.active) return false;
++    // While the game is still taking it into the hand (or selling it), Enter must not reach the
++    // focused control: the sell panel's button ("click here to sell") may have the focus by then.
++    if (g.pickingUp && vk == VK_ESCAPE) {
++        Log("pick up cancelled");
++        Stop();
++        speech::Say(S(Str::Cancelled));
++        return false;  // the game's Escape puts it back if it is already in the hand
++    }
++    if (g.pickingUp || g.removing || g.selling) return vk == VK_RETURN;
++    if (g.placing && vk == VK_RETURN) return true;  // one Enter puts it down; wait for the game
+     int step = shift ? 5 : 1;
+     switch (vk) {
+     case VK_UP: if (ctrl) return false; MoveBy(0, -step); return true;
+@@ -1082,11 +1094,21 @@
+     }
+     if (g.pickingUp) {
+         if (now - g.pickAt < 400) return;
++        game::HeldObject held;
++        bool read = game::ReadHeldObject(game::CurrentTool(), &held);
++        // In the hand: the tool says it holds an object (the held GUID field is not filled for
++        // every object: a fridge in the hand read 0 there), or the game shows its sell panel,
++        // which it does only while an object of the lot is in the hand.
++        bool sellPanel = world::SellPanelShown();
++        bool holding = (read && held.holding && held.object) || sellPanel;
++        // Some objects take the game longer to pick up (a fridge was in the hand about 0.75 s after
++        // the click): wait for it before saying the game refused.
++        if (!holding && now - g.pickAt < 2500) return;
+         game::ClearObjectPick();
+         g.pickingUp = false;
+-        game::HeldObject held;
+-        bool holding = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding && held.guid == g.pickGuid;
+-        Log("pick up: tool %p holding guid %08x", (void*)game::CurrentTool(), held.guid);
++        Log("pick up: tool %p holding %d object %p guid %08x (wanted %08x) sell panel %d after %llu ms",
++            (void*)game::CurrentTool(), held.holding ? 1 : 0, (void*)held.object, held.guid, g.pickGuid, sellPanel ? 1 : 0,
++            now - g.pickAt);
+         if (!holding) {
+             std::string name = g.name;
+             bool removing = g.removing;
+@@ -1111,7 +1133,9 @@
+         if (now - g.sellAt < 400) return;
+         g.selling = false;
+         game::HeldObject held;
+-        bool still = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding;
++        bool still = (game::ReadHeldObject(game::CurrentTool(), &held) && held.holding) ||
++                     (g.moving || g.removing ? world::SellPanelShown() : false);
++        Log("after Delete: still held %d", still ? 1 : 0);
+         if (g.removing) {
+             std::string name = g.name;
+             Stop();
+@@ -1131,7 +1155,19 @@
+         // The game hands over another copy right away: placing goes on until Escape.
+         game::HeldObject held;
+         bool holding = game::ReadHeldObject(game::CurrentTool(), &held) && held.holding;
++        // A moved object of the lot: still in the hand while the sell panel shows (the game
++        // refused the spot); a catalog product: the game hands over another copy.
++        if (g.moving) holding = holding || world::SellPanelShown();
+         Log("after placing: tool %p holding %d", (void*)game::CurrentTool(), holding ? 1 : 0);
++        if (g.moving && holding) {
++            // The game did not put it down there: it is still in the hand, at the same spot.
++            g.placing = false;
++            g.placedId = 0;
++            g.door = false;
++            speech::Say(S(Str::PlaceBlocked));
++            Send();
++            return;
++        }
+         std::string line = util::Format(S(Str::PlacePlaced), g.name.c_str());
+         if (g.door) {
+             std::string blocker;
+@@ -1165,6 +1201,19 @@
+         else Send();
+         return;
+     }
++    // The hand let go without the mod (F1 to live mode instead of Escape, another tool): placing
++    // is over, or the arrows, Tab and Enter stay placing's with nothing to place.
++    {
++        game::HeldObject held;
++        bool holding = (game::ReadHeldObject(game::CurrentTool(), &held) && held.holding) || world::SellPanelShown();
++        if (holding) g.emptySince = 0;
++        else if (!g.emptySince) g.emptySince = now;
++        else if (now - g.emptySince > 1500) {
++            Log("placing ends: the hand is empty (tool %p)", (void*)game::CurrentTool());
++            Stop();
++            return;
++        }
++    }
+     if (g.pending && now > g.sentAt) {
+         uint32_t n = 0;
+         game::PlacementVerdict(&n);
+--- a/mod/core/nav/world.cpp
++++ b/mod/core/nav/world.cpp
+@@ -491,6 +491,27 @@
+             return true;
+         for (Ptr c : game::Children(w)) stack.push_back(c);
+     }
++    return false;
++}
++
++bool SellPanelShown() {
++    Ptr main = game::MainWindow();
++    std::vector<Ptr> stack = {main};
++    int visited = 0;
++    while (!stack.empty() && visited < 400) {
++        Ptr w = stack.back();
++        stack.pop_back();
++        visited++;
++        if (!game::Visible(w)) continue;
++        if (game::ProcClass(w) == "cTSWinProcSellPanel") return true;
++        for (Ptr c : game::Children(w)) stack.push_back(c);
++    }
++    return false;
++}
++
++bool InSellPanel(Ptr w) {
++    for (int depth = 0; w && depth < 30; w = game::Parent(w), depth++)
++        if (game::ProcClass(w) == "cTSWinProcSellPanel") return true;
+     return false;
+ }
+ 
+@@ -799,10 +820,18 @@
+ 
+ bool RemoveFocusedPortal() {
+     LotObject o;
+-    if (g_focusId < 0 || !game::ReadLotObject(g_focusId, &o) || (o.type != 8 && o.type != 9)) return false;
++    if (g_focusId < 0 || !game::ReadLotObject(g_focusId, &o)) return false;
++    bool portal = o.type == 8 || o.type == 9;
+     std::string mode = game::CurrentModeClass();
+     if (mode != "cTSUIModeBuy" && !(mode == "cTSUIModeBuild" && game::IsKindOf(game::CurrentTool(), "cTSUserToolObject"))) {
++        if (!portal) return false;  // live mode: Delete is the game's, as before
+         speech::Say(S(Str::PortalNeedsHand));
++        return true;
++    }
++    // Buy mode, or build mode's hand: any thing of the lot is picked up and the game's own Delete
++    // sells it (refunded), as for doors and windows.
++    if (o.person) {
++        speech::Say(util::Format(S(Str::PlaceCannotPick), DisplayName(o).c_str()));
+         return true;
+     }
+     placement::BeginRemove(o.ptr, o.guid, DisplayName(o), o.x, o.y, o.level);
+--- a/mod/core/nav/world.h
++++ b/mod/core/nav/world.h
+@@ -24,6 +24,10 @@
+ namespace nav::world {
+ 
+ bool LotViewActive();  // live, buy or build mode of a lot is on screen
++// The game's sell panel ("click here or press Delete to sell"), which replaces the buy panel while
++// an object of the lot is in the hand: shown, and whether a window is inside it.
++bool SellPanelShown();
++bool InSellPanel(Ptr w);
+ void Reset();
+ // Ctrl+F: the things whose name contains the text (accents and case aside) as a list of the kinds
+ // group, those starting with it first, then the nearest. Returns how many match; with none the
+--- a/mod/core/util/strings_table.h
++++ b/mod/core/util/strings_table.h
+@@ -14,7 +14,7 @@
+     X(KeysLot, "Lot: Tab goes through the needs, the action queue, things by kind, things by room and the game's panels. Page Down and Page Up go through the lot's things, nearest first; Shift with them changes the kind of thing, Control with them the room. Enter on a thing opens its interactions, or picks it up in buy mode; Control+Enter walks the selected Sim there. Control+E the Sim's state, Control+1 to 9 choose a Sim, Control+Up and Down the details.") \
+     X(KeysPlacement, "Placing: arrows one tile, Shift five, Page Down and Page Up the spots where it fits, Control with them the rooms, Shift with them or comma and period turn it, Home back to the Sim, Enter puts it down, Delete sells it, Escape stops.") \
+     X(KeysBuild, "Building: arrows move the corner, Shift five, PageUp and PageDown the level, Space marks the start, Enter builds from the mark, Control+Enter removes, Home back to the Sim, R repeats, Escape leaves.")\
+-    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. Tab the panels.")\
++    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. After pressing the families panel's Move Family button, Delete on a lot with a family moves that family out to the family bin, after the game's own question, as clicking the house does. The lot stays. Tab the panels.")\
+     /* Control state */                                                                                                \
+     X(Checked, "checked")                                                                                              \
+     X(NotChecked, "not checked")                                                                                       \
+@@ -84,6 +84,8 @@
+     X(LotApartmentsEmpty, "apartment building, no tenants")                                                            \
+     X(LotApartmentsWith, "apartment building: %s")                                                                     \
+     X(FamilySummary, "%1$s: %2$d members, funds %3$s")                                                                 \
++    /* Neighborhood: Delete on a lot in the Move Family view */                                                        \
++    X(LotNoFamily, "no family lives here") \
+     /* Money */                                                                                                        \
+     X(Simoleons, "simoleons")                                                                                          \
+     X(FundsNow, "funds %s, %s")                                                                                        \
+@@ -130,6 +132,7 @@
+     X(VisitorAtDoor, "%s is at the door waiting to be greeted")                                                        \
+     X(WantFulfilled, "%1$s fulfilled a want: %2$s, %3$d aspiration points")                                            \
+     X(AspirationPointsGained, "%1$s gains %2$d aspiration points")                                                     \
++    X(AspirationPointsNow, "%1$s: %2$s aspiration points") \
+     X(FearRealized, "%1$s: a fear came true: %2$s")                                                                    \
+     X(AspirationMeter, "Aspiration: %d percent")                                                                        \
+     X(RoleBartender, "bartender")                                                                                      \
+@@ -215,6 +218,7 @@
+     X(PlaceMoving, "moving %s: PageDown finds spots, Enter puts it down, Delete sells it, Escape puts it back")        \
+     X(PlaceCannotPick, "%s cannot be picked up")                                                                       \
+     X(PlaceSold, "%s sold")                                                                                            \
++    X(SellWithDelete, "Press Delete to sell it, or Escape to put it back.") \
+     /* Build mode */                                                                                                   \
+     X(BuildBegin, "%s: arrows move the corner, Space marks the start, Enter builds, Control+Enter removes, Escape leaves")\
+     X(BuildCorner, "corner %1$d, %2$d")                                                                                \
+@@ -276,7 +280,7 @@
+     X(FamilyTreePicked, "%s picked up: Enter on another Sim to join them, Enter again to put down")                    \
+     X(FurnitureGone, "%1$s has left the lot, worth %2$s")                                                              \
+     X(BuildShutIn, "careful: %2$s has no door and %1$s is inside; Ctrl+Z undoes the wall")                             \
+-    X(KeysLotMore, "Control+L the room's layout, Control+N what the narrator says, Control+Shift+F whether the camera follows the Sim.")\
++    X(KeysLotMore, "Control+L the room's layout, Control+P the selected Sim's aspiration points, Control+N what the narrator says, Control+Shift+F whether the camera follows the Sim.")\
+     X(GroupBusiness, "business")                                                                                       \
+     X(GroupSeasons, "seasons")                                                                                         \
+     X(GroupDate, "date")                                                                                               \
+@@ -348,7 +352,7 @@
+     X(FindCancelled, "search cancelled")                                                                               \
+     X(FindNotNow, "Finish placing first: Escape, then Control+F.")                                                     \
+     X(KeysFind, "Control+F finds a thing of the lot by typing part of its name.")                                      \
+-    X(KeysPortalDelete, "Delete on a door or window of the lot's things removes it.")                                  \
++    X(KeysPortalDelete, "In buy mode, or build mode with the hand tool, Enter on any of the lot's things picks it up and Delete sells it.")\
+     X(ZoomFar, "far view")                                                                                             \
+     X(ZoomMedium, "medium view")                                                                                       \
+     X(ZoomNear, "close view")                                                                                          \
+@@ -425,7 +429,7 @@
+     X(NoNextPage, "last page")                                                                                         \
+     X(NoPreviousPage, "first page")                                                                                    \
+     X(KeysCatalogPages, "In the catalogs of buy and build mode, Up and Down go through the products, Left and Right turn the pages.")\
+-    X(KeysCatalogBack, "In buy mode, Backspace goes back from a subcategory to the categories.")\
++    X(KeysCatalogBack, "In buy mode, Enter on a category lists its subcategories and Enter on a subcategory its products; Backspace goes back a level.")\
+     X(LightLevel, "light %d%%")                                                                                        \
+     /* Rewards */                                                                                                      \
+     X(CannotAfford, "can't afford")                                                                                    \

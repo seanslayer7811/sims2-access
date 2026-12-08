@@ -9,6 +9,7 @@
 #include "../game/cheats.h"
 #include "../game/gz.h"
 #include "../game/mouse.h"
+#include "../game/neighborhood.h"
 #include "../game/rtti.h"
 #include "../input/keyboard.h"
 #include "../speech/speech.h"
@@ -73,6 +74,17 @@ struct State {
     ULONGLONG toolAt = 0;
     std::string toolName, toolBefore;
     bool catalogNamed = false;
+    // A press in buy mode's panel (a category, a subcategory, Back, the sort buttons): once the
+    // panel and the catalog have settled, focus goes to what it brought (FinishBuyPress). Before
+    // this, the catalog appearing after a category's press took the focus, past the subcategories.
+    ULONGLONG buyAt = 0;
+    Ptr buyPressed = 0;
+    bool buyBack = false;                  // the press was the panel's Back
+    std::set<Ptr> buyBefore;               // the panel's buttons before the press
+    std::string buyCatalogBefore;
+    Ptr buyCategory = 0;                   // the category whose subcategories show: Back lands on it
+    std::vector<Ptr> buySubcategories;     // its subcategories, for Backspace from the products
+    Ptr buySubcategory = 0;                // the subcategory last pressed
 };
 
 using util::AppendSentence;
@@ -299,6 +311,7 @@ void Refresh(ULONGLONG now) {
         g.announcedGroups.clear();
         g.knownGroups.clear();
         buffers::ClearDetails();
+        g.buyAt = 0;  // a dialog came up: it is the news
     }
     g.groups = Collect(root);
     std::set<Ptr> keys;
@@ -336,7 +349,9 @@ void Refresh(ULONGLONG now) {
     if (!focusKept && !(g.focusGroupKey && StayInGroup())) FocusDefault();
     if (g.announcePending && now - g.changedAt >= kSettleMs) {
         g.announcePending = false;
-        if (!focusKept || appeared * 2 >= (int)keys.size()) {
+        if (g.buyAt) {
+            // a press in buy mode's panel: FinishBuyPress says where the focus lands
+        } else if (!focusKept || appeared * 2 >= (int)keys.size()) {
             if (appeared * 2 >= (int)keys.size()) FocusDefault();
             Announce();
         } else {
@@ -349,7 +364,10 @@ void Refresh(ULONGLONG now) {
                 if (g.knownGroups.count(group.key) || group.key < 0x10000) continue;
                 for (const Item& it : group.items)
                     if (it.role == Role::Text) AppendSentence(texts, it.label);
-                if (panel < 0 && !IsTextOnly(group)) panel = gi;
+                // buy mode's catalog comes with a category's subcategories: they take the focus
+                // (FinishBuyPress), the catalog is the level after them
+                bool buyCatalog = group.proc == "cTSWinProcCatalog" && game::CurrentModeClass() == "cTSUIModeBuy";
+                if (panel < 0 && !IsTextOnly(group) && !buyCatalog) panel = gi;
             }
             if (!texts.empty()) buffers::Event(texts);
             if (panel >= 0) {
@@ -362,7 +380,7 @@ void Refresh(ULONGLONG now) {
         g.knownGroups = keys;
         const Item* it = Focused();
         // a catalog page being turned says its own line once the page shows
-        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup) AnnounceFocus(true);
+        if (!focusKept && it && !IsReadOnly(*it) && !g.pageGroup && !g.buyAt) AnnounceFocus(true);
     }
 }
 
@@ -409,6 +427,89 @@ void FinishToolPress(ULONGLONG now) {
         AnnounceFocus(true);
         return;
     }
+}
+
+// Buy mode's "Atrás" (back from a subcategory to the categories): Backspace presses it, as the
+// Sims 1 mod's. Each category's subcategory frame has its own (EP9 ui.package 0x49060004, the
+// buy panel cTSWinProcBuyPanel): 0xb110 Comfort's, 0xb210 Surfaces', ... 0xb910 Hobbies'; 0xda00
+// the room sort's; 0xb1000 ... 0xb5000 the community sorts'. Only 0xb110 was known before, so
+// Backspace worked in Comfort alone.
+bool IsBuyPanelBack(uint32_t id) {
+    if (id >= 0xb110 && id <= 0xb910 && (id & 0xff) == 0x10) return true;
+    if (id >= 0xb1000 && id <= 0xb5000 && (id & 0xfff) == 0) return true;
+    return id == 0xda00;
+}
+constexpr ULONGLONG kBuyPressGiveUpMs = 3000;  // the panel never settled: say where the focus is
+
+// Before a press in buy mode's panel (group gi): what the panel and the catalog show.
+void BeginBuyPress(int gi, Ptr widget) {
+    g.buyAt = GetTickCount64();
+    g.buyPressed = widget;
+    g.buyBack = IsBuyPanelBack(game::WinId(widget));
+    g.buyBefore.clear();
+    for (const Item& it : g.groups[gi].items) g.buyBefore.insert(it.widget);
+    g.buyCatalogBefore = CatalogContents(g.groups);
+}
+
+// After it: a category (or a sort button) brought new buttons into the panel, its subcategories
+// (or the categories): the focus goes to the first, or after Back to the category that was open.
+// A subcategory changed the catalog: the focus goes to its first product.
+void FinishBuyPress(ULONGLONG now) {
+    if (!g.buyAt || now - g.buyAt < kToolPressMs) return;
+    if (g.announcePending && now - g.buyAt < kBuyPressGiveUpMs) return;
+    g.buyAt = 0;
+    g.groups = Collect(g.root);
+    for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+        const Group& gr = g.groups[gi];
+        if (gr.proc != "cTSWinProcBuyPanel") continue;
+        int land = -1;
+        bool hasBack = false;
+        std::vector<Ptr> added;
+        for (int ii = 0; ii < (int)gr.items.size(); ii++) {
+            const Item& it = gr.items[ii];
+            if (!it.widget || IsReadOnly(it)) continue;
+            if (IsBuyPanelBack(game::WinId(it.widget))) {
+                hasBack = true;
+                continue;
+            }
+            if (g.buyBefore.count(it.widget)) continue;
+            added.push_back(it.widget);
+            if (land < 0 || (g.buyBack && it.widget == g.buyCategory)) land = ii;
+        }
+        if (land < 0) break;
+        if (hasBack && !g.buyBack) {  // into a category: its subcategories
+            g.buyCategory = g.buyPressed;
+            g.buySubcategories = added;
+        } else {                      // back to the categories (or a sort button's)
+            g.buySubcategories.clear();
+        }
+        g.buySubcategory = 0;
+        Log("buy panel: %d new buttons, focus on %s", (int)added.size(), gr.items[land].label.c_str());
+        SetFocus(gi, land);
+        AnnounceFocus(true);
+        return;
+    }
+    // A subcategory goes to its products even when the catalog shows the same ones ("All" right
+    // after its category, which already shows them all).
+    std::string catalog = CatalogContents(g.groups);
+    bool subcategory = std::find(g.buySubcategories.begin(), g.buySubcategories.end(), g.buyPressed) != g.buySubcategories.end();
+    if (!g.buyBack && !catalog.empty() && (catalog != g.buyCatalogBefore || subcategory)) {
+        for (int gi = 0; gi < (int)g.groups.size(); gi++) {
+            const Group& gr = g.groups[gi];
+            if (gr.proc != "cTSWinProcCatalog") continue;
+            int at = -1;
+            for (int i = 0; i < (int)gr.items.size() && at < 0; i++)
+                if (gr.items[i].role == Role::Product) at = i;
+            if (at < 0) break;
+            g.buySubcategory = g.buyPressed;
+            SetFocus(gi, at);
+            AnnounceFocus(true);
+            return;
+        }
+    }
+    // Nothing new to go to: the focus, if the press moved it (its button went away).
+    const Item* it = Focused();
+    if (it && it->widget != g.buyPressed) AnnounceFocus(true);
 }
 
 // Ctrl+F's state (the code further down); where things were, for Escape.
@@ -486,6 +587,7 @@ void Tick() {
     }
     FinishPageTurn(now);
     FinishToolPress(now);
+    FinishBuyPress(now);
     // A dialog or menu came up, or the lot went away: the typing is the game's again.
     if (g_find.active && (InputRoot() != game::MainWindow() || !world::LotViewActive())) g_find.active = false;
     world::Tick();
@@ -682,6 +784,12 @@ void Activate() {
         speech::Say(Describe(*it));
         return;
     }
+    // The game's sell panel ("click here or press Delete to sell"): only Delete sells, so Enter
+    // never sells by accident (it is what picks up and puts down).
+    if (world::InSellPanel(it->widget)) {
+        speech::Say(S(Str::SellWithDelete));
+        return;
+    }
     // The family tree: Enter picks a Sim up, Enter on another drops it there (the game then asks
     // how they are related); Enter on the same one again puts it down.
     if (InFamilyTree(it->widget)) {
@@ -712,15 +820,14 @@ void Activate() {
         g.toolName = it->label;
         g.toolBefore = CatalogContents(g.groups);
     }
+    if (g.groups[g.group].proc == "cTSWinProcBuyPanel" && it->role != Role::Product) BeginBuyPress(g.group, it->widget);
     game::Press(it->widget);
     if (it->role == Role::Product && it->buyObject) placement::Begin(it->label);
     else if (it->role == Role::Product) build::Begin(it->label);
 }
 
-// Buy mode's "Atrás" (back from a subcategory to the categories), window id 0xb110 in the buy
-// panel (cTSWinProcBuyPanel; read live 2026-11-10): Backspace presses it, as the Sims 1 mod's.
-constexpr uint32_t kBuyPanelBack = 0xb110;
-
+// Backspace in buy mode (IsBuyPanelBack: every category's Back, not only Comfort's 0xb110):
+// from the products up to the subcategories, from there the panel's Back to the categories.
 bool CatalogBack() {
     if (!world::LotViewActive()) return false;
     for (int gi = 0; gi < (int)g.groups.size(); gi++) {
@@ -728,8 +835,26 @@ bool CatalogBack() {
         if (gr.proc != "cTSWinProcBuyPanel") continue;
         for (int ii = 0; ii < (int)gr.items.size(); ii++) {
             Ptr w = gr.items[ii].widget;
-            if (!w || game::WinId(w) != kBuyPanelBack || !game::Visible(w) || !game::Enabled(w)) continue;
+            if (!w || !IsBuyPanelBack(game::WinId(w)) || !game::Visible(w) || !game::Enabled(w)) continue;
+            // From the products: up to the subcategories first (category, subcategory, product
+            // are three levels, NAVIGATION.md), on the one last pressed.
+            if (g.group >= 0 && g.groups[g.group].proc == "cTSWinProcCatalog" && !g.buySubcategories.empty()) {
+                int land = -1;
+                for (int si = 0; si < (int)gr.items.size(); si++) {
+                    Ptr s = gr.items[si].widget;
+                    if (!s || std::find(g.buySubcategories.begin(), g.buySubcategories.end(), s) == g.buySubcategories.end())
+                        continue;
+                    if (s == g.buySubcategory) land = si;
+                    else if (land < 0) land = si;
+                }
+                if (land >= 0) {
+                    SetFocus(gi, land);
+                    AnnounceFocus(true);
+                    return true;
+                }
+            }
             Log("buy panel: back");
+            BeginBuyPress(gi, w);
             game::Press(w);
             // the categories come back in the panel's group (the refresh says where the focus
             // lands when the button goes)
@@ -912,6 +1037,16 @@ void FindEnd() { g_find.active = false; }
 bool FocusOnThing() {
     const Item* it = Focused();
     return it && it->role == Role::LotObject;
+}
+
+bool DeleteInNeighborhood(bool repeat) {
+    if (!neighborhood::ViewActive() || game::ModalWindow()) return false;
+    Refresh(GetTickCount64());
+    const Item* it = Focused();
+    if (!it || it->role != Role::Lot) return false;
+    if (repeat) return game::EvictToolActive();  // held down: swallowed, never a second click
+    Item lot = *it;  // the lists are collected again while the game's question is up
+    return neighborhood::DeleteOnLot(lot);
 }
 
 // PageUp/PageDown (nav/world.h): the lot's things from anywhere in the lot view. A kind or room

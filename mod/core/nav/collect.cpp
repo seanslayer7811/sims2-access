@@ -861,6 +861,36 @@ Group PieGroup(Ptr menu) {
     return g;
 }
 
+// Buy mode's panel: its categories, a category's subcategories (with their Back) and the rooms
+// come first, together, read as a page is (left to right, row by row); the tools and the sort
+// buttons after them. Read column by column they were mixed with the tools, so some
+// subcategories came only after Sort by Room (the player, 2026-11-23). They are the buttons of the
+// panel's sort frames (EP9 ui.package 0x49060004): 0xa000 the categories, 0xb100 ... 0xb900 each
+// category's subcategories, 0xc000 the rooms, 0xd000 a room's categories, 0xf000 the community sorts.
+static bool InBuySortFrame(const Item& it) {
+    Ptr parent = it.widget ? game::Parent(it.widget) : 0;
+    uint32_t id = parent ? game::WinId(parent) : 0;
+    return id >= 0xa000 && id <= 0xf000 && (id & 0xff) == 0;
+}
+
+static void BuyPanelOrder(Group& g) {
+    std::vector<Item> sorts, rest;
+    for (Item& it : g.items) (InBuySortFrame(it) ? sorts : rest).push_back(std::move(it));
+    std::stable_sort(sorts.begin(), sorts.end(), [](const Item& a, const Item& b) { return a.rect.top < b.rect.top; });
+    // rows: buttons whose tops are within half a button of the row's first
+    std::vector<Item> ordered;
+    for (size_t i = 0; i < sorts.size();) {
+        LONG top = sorts[i].rect.top, half = std::max<LONG>((sorts[i].rect.bottom - sorts[i].rect.top) / 2, 4);
+        size_t j = i;
+        while (j < sorts.size() && sorts[j].rect.top - top <= half) j++;
+        std::stable_sort(sorts.begin() + i, sorts.begin() + j, [](const Item& a, const Item& b) { return a.rect.left < b.rect.left; });
+        for (size_t k = i; k < j; k++) ordered.push_back(std::move(sorts[k]));
+        i = j;
+    }
+    for (Item& it : rest) ordered.push_back(std::move(it));
+    g.items = std::move(ordered);
+}
+
 std::vector<Group> Collect(Ptr root) {
     std::vector<Group> out;
     if (!root || !game::Visible(root)) return out;
@@ -960,6 +990,7 @@ std::vector<Group> Collect(Ptr root) {
                 g.items = sorted;
             }
         }
+        if (g.proc == "cTSWinProcBuyPanel") BuyPanelOrder(g);
         // Controls that still share a label (four "Tono de piel" swatches, two body shapes) are
         // told apart by their order: "Tono de piel 2".
         std::map<std::string, int> counts, seen;

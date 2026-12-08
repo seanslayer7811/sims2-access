@@ -12,5 +12,8 @@ bool ViewActive();              // the neighborhood's control panel is on screen
 Group LotsGroup();              // kLotsGroup: every lot, homes of families first
 std::vector<std::string> LotDetails(const Item& it);
 void OpenLot(const Item& it);   // shows the lot info panel for it
+// Delete on a lot, in the families panel's Move Family view only: the lot is clicked with that
+// tool and the game asks its own question. False (the key is not taken) outside that view.
+bool DeleteOnLot(const Item& it);
 
 }  // namespace nav::neighborhood

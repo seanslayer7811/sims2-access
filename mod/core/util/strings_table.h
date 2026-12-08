@@ -14,7 +14,7 @@
     X(KeysLot, "Lot: Tab goes through the needs, the action queue, things by kind, things by room and the game's panels. Page Down and Page Up go through the lot's things, nearest first; Shift with them changes the kind of thing, Control with them the room. Enter on a thing opens its interactions, or picks it up in buy mode; Control+Enter walks the selected Sim there. Control+E the Sim's state, Control+1 to 9 choose a Sim, Control+Up and Down the details.") \
     X(KeysPlacement, "Placing: arrows one tile, Shift five, Page Down and Page Up the spots where it fits, Control with them the rooms, Shift with them or comma and period turn it, Home back to the Sim, Enter puts it down, Delete sells it, Escape stops.") \
     X(KeysBuild, "Building: arrows move the corner, Shift five, PageUp and PageDown the level, Space marks the start, Enter builds from the mark, Control+Enter removes, Home back to the Sim, R repeats, Escape leaves.")\
-    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. Tab the panels.")\
+    X(KeysNeighborhood, "Neighborhood: the lots list comes first, Enter opens a lot's panel. To move a family in, choose it in the family bin, then press Enter on a lot. After pressing the families panel's Move Family button, Delete on a lot with a family moves that family out to the family bin, after the game's own question, as clicking the house does. The lot stays. Tab the panels.")\
     /* Control state */                                                                                                \
     X(Checked, "checked")                                                                                              \
     X(NotChecked, "not checked")                                                                                       \
@@ -84,6 +84,8 @@
     X(LotApartmentsEmpty, "apartment building, no tenants")                                                            \
     X(LotApartmentsWith, "apartment building: %s")                                                                     \
     X(FamilySummary, "%1$s: %2$d members, funds %3$s")                                                                 \
+    /* Neighborhood: Delete on a lot in the Move Family view */                                                        \
+    X(LotNoFamily, "no family lives here") \
     /* Money */                                                                                                        \
     X(Simoleons, "simoleons")                                                                                          \
     X(FundsNow, "funds %s, %s")                                                                                        \
@@ -130,6 +132,7 @@
     X(VisitorAtDoor, "%s is at the door waiting to be greeted")                                                        \
     X(WantFulfilled, "%1$s fulfilled a want: %2$s, %3$d aspiration points")                                            \
     X(AspirationPointsGained, "%1$s gains %2$d aspiration points")                                                     \
+    X(AspirationPointsNow, "%1$s: %2$s aspiration points") \
     X(FearRealized, "%1$s: a fear came true: %2$s")                                                                    \
     X(AspirationMeter, "Aspiration: %d percent")                                                                        \
     X(RoleBartender, "bartender")                                                                                      \
@@ -215,6 +218,7 @@
     X(PlaceMoving, "moving %s: PageDown finds spots, Enter puts it down, Delete sells it, Escape puts it back")        \
     X(PlaceCannotPick, "%s cannot be picked up")                                                                       \
     X(PlaceSold, "%s sold")                                                                                            \
+    X(SellWithDelete, "Press Delete to sell it, or Escape to put it back.") \
     /* Build mode */                                                                                                   \
     X(BuildBegin, "%s: arrows move the corner, Space marks the start, Enter builds, Control+Enter removes, Escape leaves")\
     X(BuildCorner, "corner %1$d, %2$d")                                                                                \
@@ -276,7 +280,7 @@
     X(FamilyTreePicked, "%s picked up: Enter on another Sim to join them, Enter again to put down")                    \
     X(FurnitureGone, "%1$s has left the lot, worth %2$s")                                                              \
     X(BuildShutIn, "careful: %2$s has no door and %1$s is inside; Ctrl+Z undoes the wall")                             \
-    X(KeysLotMore, "Control+L the room's layout, Control+N what the narrator says, Control+Shift+F whether the camera follows the Sim.")\
+    X(KeysLotMore, "Control+L the room's layout, Control+P the selected Sim's aspiration points, Control+N what the narrator says, Control+Shift+F whether the camera follows the Sim.")\
     X(GroupBusiness, "business")                                                                                       \
     X(GroupSeasons, "seasons")                                                                                         \
     X(GroupDate, "date")                                                                                               \
@@ -348,7 +352,7 @@
     X(FindCancelled, "search cancelled")                                                                               \
     X(FindNotNow, "Finish placing first: Escape, then Control+F.")                                                     \
     X(KeysFind, "Control+F finds a thing of the lot by typing part of its name.")                                      \
-    X(KeysPortalDelete, "Delete on a door or window of the lot's things removes it.")                                  \
+    X(KeysPortalDelete, "In buy mode, or build mode with the hand tool, Enter on any of the lot's things picks it up and Delete sells it.")\
     X(ZoomFar, "far view")                                                                                             \
     X(ZoomMedium, "medium view")                                                                                       \
     X(ZoomNear, "close view")                                                                                          \
@@ -425,7 +429,7 @@
     X(NoNextPage, "last page")                                                                                         \
     X(NoPreviousPage, "first page")                                                                                    \
     X(KeysCatalogPages, "In the catalogs of buy and build mode, Up and Down go through the products, Left and Right turn the pages.")\
-    X(KeysCatalogBack, "In buy mode, Backspace goes back from a subcategory to the categories.")\
+    X(KeysCatalogBack, "In buy mode, Enter on a category lists its subcategories and Enter on a subcategory its products; Backspace goes back a level.")\
     X(LightLevel, "light %d%%")                                                                                        \
     /* Rewards */                                                                                                      \
     X(CannotAfford, "can't afford")                                                                                    \

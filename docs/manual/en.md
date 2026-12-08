@@ -84,6 +84,10 @@ The neighborhood's first group is **lots**: each says its name, its kind, who li
 To move a family in, choose the family in the family bin (the families panel), then press Enter
 on a lot: the game asks whether to move them in and what it costs.
 
+To move a family out to the family bin, press the families panel's Move Family button, then press
+Delete on their lot in the lots list: the game asks first, as when the house is clicked. The lot
+and its house stay. Delete does this only while Move Family is on.
+
 ## Creating a family and Sims
 
 Create a Family, Create a Sim and Create a Pet are groups like any screen:
@@ -123,6 +127,7 @@ The job page says the Sim's hours; Enter on them adds when the carpool comes. To
 |---|---|
 | Control+1 to Control+9 | Select the first to ninth Sim of the family. |
 | Control+E | The selected Sim in one line: where, what it is doing, urgent needs. |
+| Control+P | The selected Sim's aspiration points to spend on rewards ("Carlos Contreras: 1,200 aspiration points"). |
 | Control+Shift+E | What a Sim looks like: age, hair, skin, eyes, glasses, body and outfit, in the game's words. The Sim focused among the lot's things, else the selected one. A Sim's details (Control+Up on it) say it too. |
 | Control+Shift+A | What a Sim's body is doing now, described from the animations the game runs on it: the idles, reactions and ways of doing things that make the game's charm. The Sim focused among the lot's things, else the selected one. |
 | Control+T | Say each new hour of the clock ("it is 14:00"), or stop. Useful at the fastest speed. |
@@ -153,7 +158,7 @@ buy and build mode.
 | Control+Enter | Walk the selected Sim to the thing. |
 | Control+Shift+Enter | Run there. |
 | Control+F | Find a thing: type part of its name ("tel" finds the telephone, accents do not matter). Up and Down go through what matches, Enter acts on it, Control+Enter walks there, Delete removes a door or window, Escape goes back to where you were. |
-| Delete | On a door or window, in buy mode or with build mode's hand: picks it up and sells it, refunded. |
+| Delete | On any of the lot's things (not a Sim), in buy mode or with build mode's hand: picks it up and sells it, refunded. In live mode only doors and windows (it says to use buy mode). |
 
 Sims with a job on the lot say it: "Ravi Pérez, mail carrier", the waiter, the chef, the gardener, the maid. A pet's food bowl says whether it has food. The taxi and other cars at the curb, the car that picks a Sim up for an outing among them, are among the other things while they wait.
 
@@ -224,7 +229,8 @@ description. Moving past a page's last product (or before its first) turns the p
 | Key | What it does |
 |---|---|
 | Left, Right | The previous or next page of the catalog, from its first product ("last page" at the end); Up and Down go product by product. |
-| Backspace | Back from a subcategory (dining chairs) to the categories. |
+| Enter | On a category (Seating), its subcategories (dining chairs); on a subcategory, its products. |
+| Backspace | Back a level: from the products to the subcategories, from a subcategory to the categories (on the one that was open). |
 
 ### Placing an object
 

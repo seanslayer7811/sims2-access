@@ -40,6 +40,11 @@ bool ShowLotInfo(int lotId, int arg2, int mode);
 // With a family chosen in the family bin (the move-in tool), a click on a lot as the mouse makes
 // it: the game then asks what it asks (buy the lot, move in). False when no family is chosen.
 bool ClickLotWithTool(int lotId);
+// The families panel's Move Family tool (cTSUserToolEvictFamily, on while its toggle button is):
+// a click on a lot as the mouse makes it, so the game asks what it asks about the family living
+// there. False when that tool is not the current one.
+bool EvictToolActive();
+bool ClickLotWithEvictTool(int lotId);
 void InitNeighborhoodHooks();  // from InitHooks
 
 }  // namespace game

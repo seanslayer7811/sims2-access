@@ -24,6 +24,10 @@
 namespace nav::world {
 
 bool LotViewActive();  // live, buy or build mode of a lot is on screen
+// The game's sell panel ("click here or press Delete to sell"), which replaces the buy panel while
+// an object of the lot is in the hand: shown, and whether a window is inside it.
+bool SellPanelShown();
+bool InSellPanel(Ptr w);
 void Reset();
 // Ctrl+F: the things whose name contains the text (accents and case aside) as a list of the kinds
 // group, those starting with it first, then the nearest. Returns how many match; with none the

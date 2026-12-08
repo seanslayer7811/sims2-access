@@ -66,6 +66,7 @@ constexpr LPARAM kSyntheticKey = 1 << 25;
 constexpr LPARAM kGameKey = 1 << 26;  // posted by the mod for the game's own binding (PostGameKey)
 bool g_syntheticDown[256] = {};
 bool g_synthetic = false;
+bool g_repeat = false;  // the key is held down (Windows' auto-repeat, lParam bit 30)
 bool Held(int vk) {
     return g_synthetic ? g_syntheticDown[vk] : (game::RealGetAsyncKeyState(vk) & 0x8000) != 0;
 }
@@ -287,6 +288,11 @@ bool Dispatch(WPARAM vk, bool shift, bool ctrl) {
         if (shift) nav::live::ToggleFollow();
         else nav::FindBegin();
         return true;
+    case 'P':  // Ctrl+P: the selected Sim's aspiration points (P alone is the game's pause)
+        if (!ctrl || shift || !lot) return false;
+        g_swallowChar = 'p';
+        nav::live::SayAspirationPoints();
+        return true;
     case 'E':  // Ctrl+E the selected Sim's state, Ctrl+Shift+E what a Sim looks like
         if (!ctrl || !lot) return false;
         g_swallowChar = 'e';
@@ -322,7 +328,10 @@ bool Dispatch(WPARAM vk, bool shift, bool ctrl) {
         else SayKeyHelp();  // the keys of what is in front of the player
         return true;
     case VK_DELETE:
-        if (!lot || nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
+        // Move Family: one press, one click on the house; a held key never clicks again (the
+        // game's own Yes / No question is the only way the family moves out).
+        if (!lot) return !typing && !ctrl && !shift && nav::DeleteInNeighborhood(g_repeat);
+        if (nav::placement::Active() || nav::build::Active() || !nav::FocusOnThing()) return false;
         return nav::world::RemoveFocusedPortal();
     case 'R':
         if (typing || shift || ctrl) return false;
@@ -356,6 +365,7 @@ bool OnKeyDown(WPARAM vk, LPARAM lp) {
     }
     LogVerbose("key down vk=0x%02x lparam=0x%08lx", (unsigned)vk, (unsigned long)lp);
     g_synthetic = (lp & kSyntheticKey) != 0;
+    g_repeat = (lp & (1 << 30)) != 0;
     if (IsModifier(vk)) {
         if (g_synthetic) {
             g_syntheticDown[vk] = true;
@@ -364,7 +374,7 @@ bool OnKeyDown(WPARAM vk, LPARAM lp) {
         return false;
     }
     bool ctrl = Held(VK_CONTROL);
-    bool ctrlKey = vk == VK_F1 || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == 'E' || vk == 'F' || vk == 'N' || vk == 'T' || vk == 'L' || (vk >= '1' && vk <= '9') ||
+    bool ctrlKey = vk == VK_F1 || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT || vk == 'E' || vk == 'P' || vk == 'F' || vk == 'N' || vk == 'T' || vk == 'L' || (vk >= '1' && vk <= '9') ||
                    vk == VK_PRIOR || vk == VK_NEXT || vk == VK_RETURN || vk == 'M' ||
                    ((vk == 'S' || vk == 'V' || vk == 'A') && Held(VK_SHIFT));  // the mod's Ctrl combinations
     if (Held(VK_MENU) || (ctrl && !ctrlKey)) return false;

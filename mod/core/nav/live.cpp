@@ -469,6 +469,17 @@ void SayStatus() {
     speech::Say(line);
 }
 
+void SayAspirationPoints() {
+    // Person data 161 holds the points in tens (as WatchAspiration and the rewards' "can't
+    // afford" read it): 120 is 1,200 points, what the rewards panel shows.
+    int sim = game::SelectedSimId(), points = 0;
+    if (!sim || !game::PersonDatum(sim, game::addr::person::kDataRewardPoints, &points)) {
+        speech::Say(S(Str::NoSimSelected));
+        return;
+    }
+    speech::Say(util::Format(S(Str::AspirationPointsNow), SimName(sim).c_str(), util::Grouped(points * 10).c_str()));
+}
+
 std::string RatingName(int rating) {
     // hunger, comfort, hygiene, bladder, energy, fun, room -> Live.package STR# 130
     static const int kNameIndex[] = {1, 5, 9, 13, 3, 7, 15};

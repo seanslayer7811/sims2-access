@@ -47,6 +47,10 @@ void FindConfirm(bool walk);
 void FindCancel();
 void FindEnd();              // over, with the matches left as they are (another key took over)
 bool FocusOnThing();         // the focus is on a thing of the lot
+// Delete in the neighborhood view, on a lot while the families panel's Move Family button is on:
+// clicks the lot with that tool (the game asks about the family). False anywhere else. A repeat
+// (the key held down) is taken there but does nothing.
+bool DeleteInNeighborhood(bool repeat);
 
 game::Ptr FocusedWidget();
 bool FocusedIsTextField();

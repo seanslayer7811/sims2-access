@@ -6,6 +6,8 @@
 #include "../game/gz.h"
 #include "../game/neighborhood.h"
 #include "../game/rtti.h"
+#include "../speech/speech.h"
+#include "../util/log.h"
 #include "../util/strings.h"
 #include "../util/text.h"
 #include "buffers.h"
@@ -118,8 +120,22 @@ std::vector<std::string> LotDetails(const Item& it) {
 void OpenLot(const Item& it) {
     // A family chosen in the family bin: the lot is clicked with the game's move-in tool, which
     // asks whether to move the family there (and at what cost). Otherwise the lot's panel opens.
+    // (Unchanged: in the Move Family view too, Enter opens the lot's panel; Delete is the click.)
     if (game::ClickLotWithTool(it.number)) return;
     game::ShowLotInfo(it.number, it.family, 0);
+}
+
+bool DeleteOnLot(const Item& it) {
+    // Only in the families panel's Move Family view: Delete on a lot is the click a sighted
+    // player makes on the house with that tool, and the game asks what it asks about the family.
+    if (!game::EvictToolActive()) return false;
+    if (!it.family) {
+        speech::Say(S(Str::LotNoFamily));
+        return true;
+    }
+    Log("move family view: delete on lot %d (family %d)", it.number, it.family);
+    game::ClickLotWithEvictTool(it.number);
+    return true;
 }
 
 }  // namespace nav::neighborhood
